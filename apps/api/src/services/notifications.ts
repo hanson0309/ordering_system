@@ -87,8 +87,8 @@ async function sendTenantOrderList(env: Env, db: Db, setting: { tenantId: string
     return 0
   }
   const orderIds = rows.map((row) => row.id)
-  const items = await db.select({ orderId: orderItems.orderId, productNameSnapshot: orderItems.productNameSnapshot, quantity: orderItems.quantity }).from(orderItems).where(and(eq(orderItems.tenantId, setting.tenantId), inArray(orderItems.orderId, orderIds))).orderBy(asc(orderItems.id))
-  const itemsByOrder = new Map<string, Array<{ productNameSnapshot: string; quantity: number }>>()
+  const items = await db.select({ orderId: orderItems.orderId, productNameSnapshot: orderItems.productNameSnapshot, quantity: orderItems.quantity, optionsSnapshot: orderItems.optionsSnapshot }).from(orderItems).where(and(eq(orderItems.tenantId, setting.tenantId), inArray(orderItems.orderId, orderIds))).orderBy(asc(orderItems.id))
+  const itemsByOrder = new Map<string, Array<{ productNameSnapshot: string; quantity: number; optionsSnapshot: typeof orderItems.$inferSelect.optionsSnapshot }>>()
   for (const item of items) itemsByOrder.set(item.orderId, [...(itemsByOrder.get(item.orderId) ?? []), item])
   const fontBytes = await loadOrderPdfFont(env.DOCS_BUCKET)
   const pdf = await renderOrderListPdf({ organizationName: setting.organizationName, businessDate: parts.date, orders: rows.map((row) => ({ ...row, items: itemsByOrder.get(row.id) ?? [] })) }, { fontBytes })

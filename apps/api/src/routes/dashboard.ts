@@ -320,7 +320,7 @@ dashboardRoutes.post('/branches', requireRole('admin'), async (c) => {
     for (const category of sourceCategories) categoryMap.set(category.id, newId('cat'))
     if (sourceCategories.length > 0) statements.push(db.insert(categories).values(sourceCategories.map((category) => ({ id: categoryMap.get(category.id)!, tenantId, branchId, name: category.name, sortOrder: category.sortOrder }))))
     const sourceProducts = await db.select().from(products).where(and(eq(products.tenantId, tenantId), branchPredicate(products, sourceBranchId)))
-    if (sourceProducts.length > 0) statements.push(db.insert(products).values(sourceProducts.map((product) => ({ id: newId('prod'), tenantId, branchId, categoryId: product.categoryId ? categoryMap.get(product.categoryId) ?? null : null, name: product.name, imageUrl: product.imageUrl, priceSen: product.priceSen, isPublic: product.isPublic, isAvailable: product.isAvailable }))))
+    if (sourceProducts.length > 0) statements.push(db.insert(products).values(sourceProducts.map((product) => ({ id: newId('prod'), tenantId, branchId, categoryId: product.categoryId ? categoryMap.get(product.categoryId) ?? null : null, name: product.name, imageUrl: product.imageUrl, priceSen: product.priceSen, addonConfig: product.addonConfig, isPublic: product.isPublic, isAvailable: product.isAvailable }))))
   }
   await db.batch(statements as [any, ...any[]])
   return c.json({ branch: { id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug: parsed.data.slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, isDefault: makeDefault }, syncedDefault: parsed.data.syncDefault }, 201)
@@ -722,12 +722,13 @@ dashboardRoutes.get('/orders/:orderId/pdf', requireRole('staff'), async (c) => {
       productNameSnapshot: orderItems.productNameSnapshot,
       unitPriceSenSnapshot: orderItems.unitPriceSenSnapshot,
       quantity: orderItems.quantity,
+      optionsSnapshot: orderItems.optionsSnapshot,
     })
     .from(orderItems)
     .where(scoped(orderItems, tenantId, eq(orderItems.orderId, orderId)))
     .orderBy(asc(orderItems.id))
 
-  const key = `private/${tenantId}/orders/${orderId}-v2.pdf`
+  const key = `private/${tenantId}/orders/${orderId}-v3.pdf`
   const cached = await c.env.DOCS_BUCKET.get(key)
   if (cached) {
     return new Response(cached.body, {
@@ -903,6 +904,7 @@ dashboardRoutes.get('/products', async (c) => {
       orderCutoffAt: products.orderCutoffAt,
       weeklyDay: products.weeklyDay,
       weeklyCutoffTime: products.weeklyCutoffTime,
+      addonConfig: products.addonConfig,
     })
     .from(products)
     .leftJoin(
@@ -935,6 +937,21 @@ const productSchema = z.object({
   weeklyDay: z.number().int().min(1).max(5).optional(),
   weeklyCutoffTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   rulePrices: z.array(z.object({ pricingRuleId: z.string().min(1), priceSen: z.number().int().min(0).max(100000000) })).optional(),
+  addonConfig: z.object({
+    groups: z.array(z.object({
+      id: z.string().trim().min(1).max(80),
+      name: z.string().trim().min(1).max(120),
+      required: z.boolean(),
+      minSelections: z.number().int().min(0).max(100),
+      maxSelections: z.number().int().min(0).max(100),
+      options: z.array(z.object({
+        id: z.string().trim().min(1).max(80),
+        name: z.string().trim().min(1).max(120),
+        priceSen: z.number().int().min(0).max(100000000),
+        isAvailable: z.boolean(),
+      })).max(100),
+    }).refine((group) => group.minSelections <= group.maxSelections)).max(30),
+  }).nullable().optional(),
 })
 
 function normalizeEmptyScheduleFields(body: unknown) {
@@ -1001,6 +1018,7 @@ dashboardRoutes.post('/products', requireRole('admin'), async (c) => {
     name: parsed.data.name,
     imageUrl: parsed.data.imageUrl ?? null,
     priceSen: parsed.data.priceSen,
+    addonConfig: parsed.data.addonConfig ?? null,
     categoryId: parsed.data.categoryId ?? null,
     isPublic: parsed.data.isPublic ?? true,
     isAvailable: parsed.data.isAvailable ?? true,

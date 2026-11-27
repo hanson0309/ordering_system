@@ -84,6 +84,27 @@ export interface DashboardProduct {
   weeklyDay: number | null
   weeklyCutoffTime: string | null
   rulePrices: { pricingRuleId: string; priceSen: number }[]
+  addonConfig: DashboardAddonConfig | null
+}
+
+export interface DashboardAddonOption {
+  id: string
+  name: string
+  priceSen: number
+  isAvailable: boolean
+}
+
+export interface DashboardAddonGroup {
+  id: string
+  name: string
+  required: boolean
+  minSelections: number
+  maxSelections: number
+  options: DashboardAddonOption[]
+}
+
+export interface DashboardAddonConfig {
+  groups: DashboardAddonGroup[]
 }
 
 export interface DashboardPricingRule {
@@ -381,6 +402,7 @@ export function createDashboardProduct(input: {
   weeklyDay?: number
   weeklyCutoffTime?: string
   rulePrices?: { pricingRuleId: string; priceSen: number }[]
+  addonConfig?: DashboardAddonConfig | null
   branchId?: string | null
 }) {
   const suffix = branchSuffix(input.branchId)
@@ -405,6 +427,7 @@ export function updateDashboardProduct(productId: string, input: Partial<{
   weeklyDay: number
   weeklyCutoffTime: string
   rulePrices: { pricingRuleId: string; priceSen: number }[]
+  addonConfig: DashboardAddonConfig | null
 }>, branchId?: string | null) {
   return request<{ productId: string }>(`/dashboard/products/${productId}${branchSuffix(branchId)}`, {
     method: 'PATCH',

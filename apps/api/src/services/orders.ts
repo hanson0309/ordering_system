@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { branches, customers, orderItems, orders, notificationJobs, products } from '../db/schema'
 import { scoped } from '../repositories/scoped'
 import { newId } from '../lib/id'
+import { validateAddonSelection, type AddonSelection, type ProductAddonConfig } from './addons'
 import type { Db } from '../db/client'
 import {
   isScheduledMeal,
@@ -17,7 +18,7 @@ import {
 export interface CreateOrderItemInput {
   productId: string
   quantity: number
-  options?: Record<string, unknown>
+  options?: AddonSelection
   serviceDate?: string
 }
 
@@ -84,6 +85,7 @@ export async function createOrder(
   const pricingRule = branchId ? await getBranchPricingRule(db, tenantId, branchId) : null
 
   const keyFor = (productId: string, serviceDate?: string) => `${productId}:${serviceDate ?? ''}`
+  const keyForItem = (item: CreateOrderItemInput) => `${keyFor(item.productId, item.serviceDate)}:${JSON.stringify(item.options ?? {})}`
   const scheduleByItem = new Map<string, typeof productRows[number]>()
   const scheduledOccurrences: typeof productRows = []
   const malaysiaToday = getMalaysiaDate(now)
@@ -119,12 +121,16 @@ export async function createOrder(
 
   type EffectiveOrderItem = {
     priceSen: number
+    addonPriceSen: number
+    addonSnapshot: ReturnType<typeof validateAddonSelection>['snapshot']
     serviceDate: string | null
     servicePeriod: 'lunch' | 'dinner' | null
     pricingRuleName: string | null
   }
   const effectivePriceByProductId = new Map<string, EffectiveOrderItem>(productRows.map((product) => [keyFor(product.id), {
     priceSen: product.priceSen,
+    addonPriceSen: 0,
+    addonSnapshot: [],
     serviceDate: null,
     servicePeriod: null,
     pricingRuleName: null,
@@ -132,10 +138,26 @@ export async function createOrder(
   for (const [key, product] of scheduledPriceByItem) {
     effectivePriceByProductId.set(key, {
       priceSen: product.effectivePriceSen,
+      addonPriceSen: 0,
+      addonSnapshot: [],
       serviceDate: product.serviceDate,
       servicePeriod: product.servicePeriod,
       pricingRuleName: product.pricingRuleName,
     })
+  }
+
+  for (const item of input.items) {
+    const product = productById.get(item.productId)!
+    let addon
+    try {
+      addon = validateAddonSelection(product.addonConfig as ProductAddonConfig | null, item.options)
+    } catch {
+      throw new OrderValidationError('invalid_addon_selection')
+    }
+    const key = keyForItem(item)
+    const current = effectivePriceByProductId.get(key) ?? effectivePriceByProductId.get(keyFor(item.productId, item.serviceDate))
+    if (!current) throw new OrderValidationError('invalid_product')
+    effectivePriceByProductId.set(key, { ...current, addonPriceSen: addon.totalSen, addonSnapshot: addon.snapshot })
   }
 
   const [existingCustomer] = await db
@@ -146,7 +168,8 @@ export async function createOrder(
 
   const customerId = existingCustomer?.id ?? newId('cust')
   const totalSen = input.items.reduce((sum, item) => {
-    return sum + effectivePriceByProductId.get(keyFor(item.productId, item.serviceDate))!.priceSen * item.quantity
+    const resolved = effectivePriceByProductId.get(keyForItem(item))!
+    return sum + (resolved.priceSen + resolved.addonPriceSen) * item.quantity
   }, pricingRule?.deliveryFeeSen ?? 0)
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -171,12 +194,12 @@ export async function createOrder(
         tenantId,
         orderId,
         productNameSnapshot: productById.get(item.productId)!.name,
-        unitPriceSenSnapshot: effectivePriceByProductId.get(keyFor(item.productId, item.serviceDate))!.priceSen,
+        unitPriceSenSnapshot: effectivePriceByProductId.get(keyForItem(item))!.priceSen + effectivePriceByProductId.get(keyForItem(item))!.addonPriceSen,
         quantity: item.quantity,
-        optionsSnapshot: item.options ?? null,
-        serviceDateSnapshot: effectivePriceByProductId.get(keyFor(item.productId, item.serviceDate))!.serviceDate,
-        servicePeriodSnapshot: effectivePriceByProductId.get(keyFor(item.productId, item.serviceDate))!.servicePeriod,
-        pricingRuleNameSnapshot: effectivePriceByProductId.get(keyFor(item.productId, item.serviceDate))!.pricingRuleName,
+        optionsSnapshot: effectivePriceByProductId.get(keyForItem(item))!.addonSnapshot,
+        serviceDateSnapshot: effectivePriceByProductId.get(keyForItem(item))!.serviceDate,
+        servicePeriodSnapshot: effectivePriceByProductId.get(keyForItem(item))!.servicePeriod,
+        pricingRuleNameSnapshot: effectivePriceByProductId.get(keyForItem(item))!.pricingRuleName,
       })),
     )
     const jobInsert = db.insert(notificationJobs).values({

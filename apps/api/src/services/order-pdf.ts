@@ -18,6 +18,10 @@ export interface OrderPdfData {
     productNameSnapshot: string
     unitPriceSenSnapshot: number
     quantity: number
+    optionsSnapshot?: Array<{
+      groupName: string
+      options: Array<{ optionName: string; quantity: number; unitPriceSen: number }>
+    }> | null
   }>
 }
 
@@ -57,6 +61,12 @@ async function createFonts(document: PDFDocument, fontBytes?: Uint8Array) {
 
 function money(sen: number): string {
   return `RM ${(sen / 100).toFixed(2)}`
+}
+
+export function formatOrderPdfAddOns(item: OrderPdfData['items'][number]): string[] {
+  return (item.optionsSnapshot ?? []).filter((group) => group.options.length > 0).map((group) =>
+    `  ${group.groupName}: ${group.options.map((option) => `${option.optionName} x${option.quantity * item.quantity} (${money(option.unitPriceSen)})`).join(', ')}`,
+  )
 }
 
 export async function renderOrderPdf(data: OrderPdfData, options: PdfRenderOptions = {}): Promise<Uint8Array> {
@@ -116,11 +126,16 @@ export async function renderOrderPdf(data: OrderPdfData, options: PdfRenderOptio
   y -= 18
 
   for (const item of data.items) {
-    addPageIfNeeded(30)
+    const addonRows = item.optionsSnapshot?.reduce((sum, group) => sum + (group.options.length ? 1 : 0), 0) ?? 0
+    addPageIfNeeded(30 + addonRows * 13)
     draw(item.productNameSnapshot, margin, 10)
     draw(String(item.quantity), 390, 10)
     draw(money(item.unitPriceSenSnapshot * item.quantity), 460, 10)
     y -= 20
+    for (const addonLine of formatOrderPdfAddOns(item)) {
+      draw(addonLine, margin, 8, regular, rgb(0.38, 0.42, 0.5))
+      y -= 13
+    }
   }
 
   addPageIfNeeded(66)
@@ -149,7 +164,35 @@ export interface OrderListPdfRow {
   totalSen: number
   regionName: string | null
   branchName: string | null
-  items: Array<{ productNameSnapshot: string; quantity: number }>
+  items: Array<{
+    productNameSnapshot: string
+    quantity: number
+    optionsSnapshot?: Array<{ groupName: string; options: Array<{ optionName: string; quantity: number; unitPriceSen: number }> }> | null
+  }>
+}
+
+export interface OrderListAddonSummaryRow {
+  groupName: string
+  optionName: string
+  quantity: number
+}
+
+export function summarizeOrderListAddOns(items: OrderListPdfRow['items']): { free: OrderListAddonSummaryRow[]; paid: OrderListAddonSummaryRow[] } {
+  const free = new Map<string, OrderListAddonSummaryRow>()
+  const paid = new Map<string, OrderListAddonSummaryRow>()
+  for (const item of items) {
+    for (const group of item.optionsSnapshot ?? []) {
+      for (const option of group.options) {
+        const bucket = option.unitPriceSen > 0 ? paid : free
+        const key = `${group.groupName}\u0000${option.optionName}`
+        const current = bucket.get(key) ?? { groupName: group.groupName, optionName: option.optionName, quantity: 0 }
+        current.quantity += option.quantity * item.quantity
+        bucket.set(key, current)
+      }
+    }
+  }
+  const sort = (rows: Map<string, OrderListAddonSummaryRow>) => [...rows.values()].sort((a, b) => a.groupName.localeCompare(b.groupName) || a.optionName.localeCompare(b.optionName))
+  return { free: sort(free), paid: sort(paid) }
 }
 
 export interface RegionOrderListGroup {
@@ -178,7 +221,10 @@ export function groupOrderListRows(rows: OrderListPdfRow[]): RegionOrderListGrou
 }
 
 export function formatOrderListAddOns(order: Pick<OrderListPdfRow, 'items' | 'remark'>): string {
-  const products = order.items.map((item) => `${item.productNameSnapshot} x${item.quantity}`)
+  const products = order.items.map((item) => {
+    const addons = item.optionsSnapshot?.flatMap((group) => group.options.map((option) => `${group.groupName}: ${option.optionName} x${option.quantity * item.quantity}`)) ?? []
+    return [`${item.productNameSnapshot} x${item.quantity}`, ...addons].join(', ')
+  })
   if (order.remark) products.push(`Remark: ${order.remark}`)
   return products.join('; ') || '-'
 }
@@ -300,6 +346,37 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
     }
   }
 
+  const drawAddonSummary = (storeName: string, storeOrders: OrderListPdfRow[], regionName: string) => {
+    const summary = summarizeOrderListAddOns(storeOrders.flatMap((order) => order.items))
+    if (!summary.free.length && !summary.paid.length) return
+    const rowsPerColumn = 30
+    const pageCount = Math.max(Math.ceil(summary.free.length / rowsPerColumn), Math.ceil(summary.paid.length / rowsPerColumn))
+    for (let index = 0; index < pageCount; index += 1) {
+      pageNumber += 1
+      const page = document.addPage([pageWidth, pageHeight])
+      drawPageHeader(page, regionName, pageNumber)
+      draw(page, `ADD-ON SUMMARY - ${storeName}`, margin, pageHeight - margin - 82, 11, bold, dark, pageWidth - margin * 2)
+      const top = pageHeight - margin - 106
+      const gap = 18
+      const columnWidth = (pageWidth - margin * 2 - gap) / 2
+      const drawColumn = (title: string, rows: OrderListAddonSummaryRow[], columnIndex: number) => {
+        const x = margin + columnIndex * (columnWidth + gap)
+        const slice = rows.slice(index * rowsPerColumn, (index + 1) * rowsPerColumn)
+        page.drawRectangle({ x, y: top - 19, width: columnWidth, height: 19, color: dark })
+        draw(page, title, x + 7, top - 13, 9, bold, rgb(1, 1, 1), columnWidth - 14)
+        slice.forEach((entry, rowIndex) => {
+          const rowY = top - 34 - rowIndex * 13
+          draw(page, `${entry.groupName}: ${entry.optionName}`, x + 7, rowY, 8, regular, textColor, columnWidth - 45)
+          draw(page, String(entry.quantity), x + columnWidth - 30, rowY, 8, bold, textColor, 23)
+          page.drawLine({ start: { x, y: rowY - 4 }, end: { x: x + columnWidth, y: rowY - 4 }, thickness: 0.3, color: gridLine })
+        })
+        if (slice.length === 0) draw(page, '-', x + 7, top - 35, 8, regular, muted)
+      }
+      drawColumn('FREE ADD-ONS', summary.free, 0)
+      drawColumn('PAID ADD-ONS', summary.paid, 1)
+    }
+  }
+
   const groups = groupOrderListRows(data.orders)
   if (groups.length === 0) {
     const page = document.addPage([pageWidth, pageHeight])
@@ -309,6 +386,7 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
 
   let pageNumber = 0
   for (const group of groups) {
+    for (const store of group.stores) drawAddonSummary(store.name, store.orders, group.name)
     const cards = group.stores.flatMap((store) => {
       const cardsForStore: Array<{ name: string; orders: OrderListPdfRow[] }> = []
       for (let start = 0; start < store.orders.length; start += 14) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PDFDocument } from 'pdf-lib'
-import { formatMalaysiaDateTime, formatOrderListAddOns, groupOrderListRows, orderRemarkSeparatorY, pdfText, renderOrderListPdf } from '../src/services/order-pdf'
+import { formatMalaysiaDateTime, formatOrderListAddOns, formatOrderPdfAddOns, groupOrderListRows, orderRemarkSeparatorY, pdfText, renderOrderListPdf, summarizeOrderListAddOns } from '../src/services/order-pdf'
 
 describe('order PDF formatting', () => {
   it('keeps Chinese text instead of replacing it with question marks', () => {
@@ -40,6 +40,30 @@ describe('order PDF formatting', () => {
     } as any)).toBe('Nasi Lemak x2; Remark: Less spicy')
   })
 
+  it('summarizes actual free and paid add-on quantities per store', () => {
+    expect(summarizeOrderListAddOns([
+      { productNameSnapshot: 'Noodles', quantity: 2, optionsSnapshot: [{ groupName: 'Topping', options: [{ optionName: 'Egg', quantity: 1, unitPriceSen: 300 }, { optionName: 'Nasi', quantity: 1, unitPriceSen: 0 }] }] },
+      { productNameSnapshot: 'Noodles', quantity: 1, optionsSnapshot: [{ groupName: 'Topping', options: [{ optionName: 'Egg', quantity: 2, unitPriceSen: 300 }, { optionName: 'Nasi', quantity: 1, unitPriceSen: 0 }] }] },
+    ])).toEqual({
+      free: [{ groupName: 'Topping', optionName: 'Nasi', quantity: 3 }],
+      paid: [{ groupName: 'Topping', optionName: 'Egg', quantity: 4 }],
+    })
+  })
+
+  it('multiplies per-meal add-on selections by the ordered meal quantity', () => {
+    expect(formatOrderListAddOns({
+      items: [{ productNameSnapshot: 'Noodles', quantity: 3, optionsSnapshot: [{ groupName: 'Sauce', options: [{ optionName: 'Chili', quantity: 2, unitPriceSen: 0 }] }] }],
+      remark: null,
+    } as any)).toContain('Chili x6')
+  })
+
+  it('formats actual add-on counts on the individual order PDF', () => {
+    expect(formatOrderPdfAddOns({
+      quantity: 3,
+      optionsSnapshot: [{ groupName: 'Sauce', options: [{ optionName: 'Chili', quantity: 2, unitPriceSen: 0 }] }],
+    })).toEqual(['  Sauce: Chili x6 (RM 0.00)'])
+  })
+
   it('places remark separators above the next heading with a clear gap', () => {
     expect(orderRemarkSeparatorY(300)).toBe(312)
   })
@@ -50,6 +74,29 @@ describe('order PDF formatting', () => {
     const [page] = document.getPages()
 
     expect(page.getWidth()).toBeGreaterThan(page.getHeight())
+  })
+
+  it('adds a separate add-on summary page when ordered add-ons exist', async () => {
+    const document = await PDFDocument.load(await renderOrderListPdf({
+      organizationName: 'Wonderful',
+      businessDate: '2026-11-27',
+      orders: [{
+        orderNumber: 'ORD-ADDON-1',
+        createdAt: new Date(),
+        customerName: 'Customer',
+        customerPhone: '0123456789',
+        remark: null,
+        totalSen: 1600,
+        regionName: 'UPM',
+        branchName: 'K10 Morning',
+        items: [{ productNameSnapshot: 'Noodles', quantity: 2, optionsSnapshot: [{ groupName: 'Topping', options: [
+          { optionName: 'Egg', quantity: 1, unitPriceSen: 300 },
+          { optionName: 'Sauce', quantity: 1, unitPriceSen: 0 },
+        ] }] }],
+      }],
+    }))
+
+    expect(document.getPageCount()).toBe(2)
   })
 
   it('adds a page when a region has more store cards than the grid holds', async () => {

@@ -89,6 +89,7 @@ publicRoutes.get('/products', async (c) => {
       weeklyCutoffTime: products.weeklyCutoffTime,
       isPublic: products.isPublic,
       isAvailable: products.isAvailable,
+      addonConfig: products.addonConfig,
     })
     .from(products)
     .where(
@@ -134,7 +135,7 @@ const createOrderSchema = z.object({
         productId: z.string().min(1),
         quantity: z.number().int().min(1).max(100),
         serviceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-        options: z.record(z.string(), z.unknown()).optional(),
+        options: z.record(z.string(), z.record(z.string(), z.number().int().min(0).max(100))).optional(),
       }),
     )
     .min(1)

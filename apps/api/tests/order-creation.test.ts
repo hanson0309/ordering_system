@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { orders, orderItems, notificationJobs } from '../src/db/schema'
+import { orders, orderItems, notificationJobs, products } from '../src/db/schema'
 import { scoped } from '../src/repositories/scoped'
 import { db, createTenant, createProduct, postPublicOrder } from './helpers'
 
@@ -83,6 +83,101 @@ describe('public order creation', () => {
     const body = await res.json<{ orderId: string }>()
     const [order] = await db().select().from(orders).where(eq(orders.id, body.orderId)).limit(1)
     expect(order.remark).toBe('Please leave at the front desk')
+  })
+
+  it('validates menu add-ons, adds their prices, and stores a snapshot', async () => {
+    const tenant = await createTenant('NE', 'order-test-addons')
+    const productId = await createProduct(tenant, { name: 'Rice noodles', priceSen: 800 })
+    await db().update(products).set({
+      addonConfig: {
+        groups: [{
+          id: 'toppings',
+          name: 'Toppings',
+          required: false,
+          minSelections: 0,
+          maxSelections: 3,
+          options: [{ id: 'egg', name: 'Egg', priceSen: 200, isAvailable: true }],
+        }],
+      },
+    }).where(eq(products.id, productId))
+
+    const res = await postPublicOrder('order-test-addons', {
+      idempotencyKey: 'order-addons-1',
+      customer: { name: 'Addon Customer', phone: '0179999999' },
+      items: [{ productId, quantity: 2, options: { toppings: { egg: 2 } } }],
+    })
+
+    expect(res.status).toBe(201)
+    const body = await res.json<{ orderId: string; totalSen: number }>()
+    expect(body.totalSen).toBe(2400)
+    const [item] = await db().select().from(orderItems).where(eq(orderItems.orderId, body.orderId)).limit(1)
+    expect(item.unitPriceSenSnapshot).toBe(1200)
+    expect(item.optionsSnapshot).toEqual([{
+      groupId: 'toppings',
+      groupName: 'Toppings',
+      options: [{ optionId: 'egg', optionName: 'Egg', quantity: 2, unitPriceSen: 200 }],
+    }])
+  })
+
+  it('rejects add-on quantities outside the seller-defined group limit', async () => {
+    const tenant = await createTenant('NE', 'order-test-addons-invalid')
+    const productId = await createProduct(tenant)
+    await db().update(products).set({
+      addonConfig: {
+        groups: [{
+          id: 'sauce',
+          name: 'Sauce',
+          required: true,
+          minSelections: 1,
+          maxSelections: 1,
+          options: [{ id: 'chili', name: 'Chili', priceSen: 0, isAvailable: true }],
+        }],
+      },
+    }).where(eq(products.id, productId))
+
+    const res = await postPublicOrder('order-test-addons-invalid', {
+      idempotencyKey: 'order-addons-invalid-1',
+      customer: { name: 'Invalid Addon Customer', phone: '0178888888' },
+      items: [{ productId, quantity: 1, options: { sauce: {} } }],
+    })
+
+    expect(res.status).toBe(400)
+  })
+
+  it('keeps different add-on combinations for the same menu item on separate order lines', async () => {
+    const tenant = await createTenant('NE', 'order-test-addon-combos')
+    const productId = await createProduct(tenant, { name: 'Rice noodles', priceSen: 800 })
+    await db().update(products).set({
+      addonConfig: {
+        groups: [{
+          id: 'toppings',
+          name: 'Toppings',
+          required: false,
+          minSelections: 0,
+          maxSelections: 2,
+          options: [
+            { id: 'egg', name: 'Egg', priceSen: 200, isAvailable: true },
+            { id: 'tofu', name: 'Tofu', priceSen: 100, isAvailable: true },
+          ],
+        }],
+      },
+    }).where(eq(products.id, productId))
+
+    const res = await postPublicOrder('order-test-addon-combos', {
+      idempotencyKey: 'order-addon-combos-1',
+      customer: { name: 'Combo Customer', phone: '0177777778' },
+      items: [
+        { productId, quantity: 1, options: { toppings: { egg: 1 } } },
+        { productId, quantity: 1, options: { toppings: { tofu: 1 } } },
+      ],
+    })
+
+    expect(res.status).toBe(201)
+    const body = await res.json<{ orderId: string; totalSen: number }>()
+    expect(body.totalSen).toBe(1900)
+    const items = await db().select().from(orderItems).where(eq(orderItems.orderId, body.orderId))
+    expect(items.map((item) => item.unitPriceSenSnapshot).sort((left, right) => left - right)).toEqual([900, 1000])
+    expect(items.map((item) => item.optionsSnapshot?.[0]?.options[0]?.optionName).sort()).toEqual(['Egg', 'Tofu'])
   })
 
   it('rejects an order referencing an unavailable product', async () => {

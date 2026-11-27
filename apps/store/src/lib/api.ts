@@ -28,7 +28,30 @@ export interface Product {
   orderCutoffAt: string | null
   deliveryFeeSen?: number
   pricingRuleName?: string | null
+  addonConfig: ProductAddonConfig | null
 }
+
+export interface AddonOption {
+  id: string
+  name: string
+  priceSen: number
+  isAvailable: boolean
+}
+
+export interface AddonGroup {
+  id: string
+  name: string
+  required: boolean
+  minSelections: number
+  maxSelections: number
+  options: AddonOption[]
+}
+
+export interface ProductAddonConfig {
+  groups: AddonGroup[]
+}
+
+export type AddonSelection = Record<string, Record<string, number>>
 
 export interface CreateOrderResponse {
   orderId: string
@@ -116,7 +139,7 @@ export interface SubmitOrderInput {
   idempotencyKey: string
   customer: { name: string; phone: string }
   remark?: string
-  items: { productId: string; quantity: number; serviceDate?: string }[]
+  items: { productId: string; quantity: number; serviceDate?: string; options?: AddonSelection }[]
 }
 
 export function submitOrder(storePath: string, input: SubmitOrderInput) {
