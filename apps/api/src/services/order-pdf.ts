@@ -221,12 +221,10 @@ export function groupOrderListRows(rows: OrderListPdfRow[]): RegionOrderListGrou
 }
 
 export function formatOrderListAddOns(order: Pick<OrderListPdfRow, 'items' | 'remark'>): string {
-  const products = order.items.map((item) => {
-    const addons = item.optionsSnapshot?.flatMap((group) => group.options.map((option) => `${group.groupName}: ${option.optionName} x${option.quantity * item.quantity}`)) ?? []
-    return [`${item.productNameSnapshot} x${item.quantity}`, ...addons].join(', ')
-  })
-  if (order.remark) products.push(`Remark: ${order.remark}`)
-  return products.join('; ') || '-'
+  const addons = order.items.flatMap((item) => item.optionsSnapshot?.flatMap((group) =>
+    group.options.map((option) => `${group.groupName}: ${option.optionName} x${option.quantity * item.quantity}`),
+  ) ?? [])
+  return addons.join('; ') || '-'
 }
 
 export function orderRemarkSeparatorY(nextHeadingBaseline: number): number {

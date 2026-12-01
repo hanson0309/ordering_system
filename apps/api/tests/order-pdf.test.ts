@@ -33,11 +33,18 @@ describe('order PDF formatting', () => {
     ])
   })
 
-  it('formats products and customer remarks for the Add-Ons cell', () => {
+  it('formats only actual add-ons for the Add-Ons cell', () => {
+    expect(formatOrderListAddOns({
+      items: [{ productNameSnapshot: 'Nasi Lemak', quantity: 2, optionsSnapshot: [{ groupName: 'Drink', options: [{ optionName: '100 Plus', quantity: 1, unitPriceSen: 300 }] }] }],
+      remark: 'Less spicy',
+    } as any)).toBe('Drink: 100 Plus x2')
+  })
+
+  it('shows a dash when an order has no actual add-ons', () => {
     expect(formatOrderListAddOns({
       items: [{ productNameSnapshot: 'Nasi Lemak', quantity: 2 }],
       remark: 'Less spicy',
-    } as any)).toBe('Nasi Lemak x2; Remark: Less spicy')
+    } as any)).toBe('-')
   })
 
   it('summarizes actual free and paid add-on quantities per store', () => {
