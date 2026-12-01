@@ -22,11 +22,22 @@ describe('payment QR and receipt uploads', () => {
     const publicInfo = await SELF.fetch('https://test.local/api/public/payment-qr-store/main/main')
     expect(publicInfo.status).toBe(200)
     const body = await publicInfo.json<{ paymentQrUrl: string | null }>()
-    expect(body.paymentQrUrl).toBe('/api/public/payment-qr-store/main/main/payment-qr')
+    expect(body.paymentQrUrl).toMatch(/^\/api\/public\/payment-qr-store\/main\/main\/payment-qr\?v=/)
     const image = await SELF.fetch(`https://test.local${body.paymentQrUrl}`)
     expect(image.status).toBe(200)
     expect(image.headers.get('content-type')).toBe('image/png')
     expect(new Uint8Array(await image.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71]))
+
+    const replacement = new FormData()
+    replacement.append('file', new Blob([new Uint8Array([137, 80, 78, 71, 1])], { type: 'image/png' }), 'qr.png')
+    const replaceUpload = await SELF.fetch(`https://test.local/api/dashboard/branches/${branch.id}/payment-qr`, { method: 'POST', headers: { cookie }, body: replacement })
+    expect(replaceUpload.status).toBe(200)
+
+    const replacementInfo = await SELF.fetch('https://test.local/api/public/payment-qr-store/main/main')
+    const replacementBody = await replacementInfo.json<{ paymentQrUrl: string | null }>()
+    expect(replacementBody.paymentQrUrl).not.toBe(body.paymentQrUrl)
+    const replacementImage = await SELF.fetch(`https://test.local${replacementBody.paymentQrUrl}`)
+    expect(new Uint8Array(await replacementImage.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71, 1]))
   })
 
   it('accepts a receipt upload, stores metadata, and allows dashboard download without a new notification job', async () => {

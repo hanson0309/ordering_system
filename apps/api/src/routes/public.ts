@@ -30,6 +30,7 @@ publicRoutes.get('/', async (c) => {
     .where(and(eq(branches.id, branch.id), eq(branches.tenantId, tenant.id))).limit(1) : []
   const [defaultBranch] = !qrBranch?.paymentQrKey && branch ? await db.select({ id: branches.id, paymentQrKey: branches.paymentQrKey }).from(branches).where(and(eq(branches.regionId, branch.regionId), eq(branches.isDefault, true))).limit(1) : []
   const paymentQrBranchId = qrBranch?.paymentQrKey ? branch?.id : defaultBranch?.paymentQrKey ? defaultBranch.id : null
+  const paymentQrKey = qrBranch?.paymentQrKey ?? defaultBranch?.paymentQrKey ?? null
 
   return c.json({
     name: tenant.name,
@@ -38,7 +39,9 @@ publicRoutes.get('/', async (c) => {
     pricingRuleName: branchPricingRule?.name ?? null,
     deliveryFeeSen: branchPricingRule?.deliveryFeeSen ?? 0,
     businessInfo: settings?.businessInfo ?? null,
-    paymentQrUrl: paymentQrBranchId && branch ? `/api/public/${tenant.slug}/${branch.regionSlug}/${branch.slug}/payment-qr` : null,
+    paymentQrUrl: paymentQrBranchId && branch && paymentQrKey
+      ? `/api/public/${tenant.slug}/${branch.regionSlug}/${branch.slug}/payment-qr?v=${encodeURIComponent(paymentQrKey)}`
+      : null,
   })
 })
 

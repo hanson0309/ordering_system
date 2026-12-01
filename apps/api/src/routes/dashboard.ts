@@ -418,7 +418,7 @@ dashboardRoutes.post('/branches/:branchId/payment-qr', requireRole('admin'), asy
   const uploadError = uploadErrorResponse(validated)
   if (uploadError) return c.json({ error: uploadError.error }, uploadError.status as 400 | 413)
   if (!validated || validated === 'too_large') return c.json({ error: 'invalid_file' }, 400)
-  const key = `private/${tenantId}/branches/${branchId}/payment-qr.${validated.extension}`
+  const key = `private/${tenantId}/branches/${branchId}/payment-qr-${newId('qr')}.${validated.extension}`
   await c.env.DOCS_BUCKET.put(key, validated.bytes, { httpMetadata: { contentType: validated.contentType } })
   if (branch.paymentQrKey && branch.paymentQrKey !== key) await c.env.DOCS_BUCKET.delete(branch.paymentQrKey)
   await db.update(branches).set({ paymentQrKey: key }).where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId)))
