@@ -300,6 +300,10 @@ export function renameDashboardBranch(branchId: string, name: string) {
   return request<{ branchId: string; name: string }>(`/dashboard/branches/${encodeURIComponent(branchId)}`, { method: 'PATCH', body: JSON.stringify({ name }) })
 }
 
+export function deleteDashboardBranch(branchId: string) {
+  return request<{ deleted: true; branchId: string }>(`/dashboard/branches/${encodeURIComponent(branchId)}`, { method: 'DELETE' })
+}
+
 export function makeDashboardBranchDefault(branchId: string) {
   return request<{ branchId: string; isDefault: boolean }>(`/dashboard/branches/${branchId}/default`, { method: 'POST' })
 }

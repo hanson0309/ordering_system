@@ -103,6 +103,45 @@ describe('tenant dashboard', () => {
     expect(response.status).toBe(404)
   })
 
+  it('allows an admin to delete an unused store and its menu copy', async () => {
+    const tenant = await createTenant('Delete Store', 'dashboard-delete-store')
+    const branchId = await createBranch(tenant, 'Temporary Store', 'temporary-store')
+    const user = await createUser('dashboard-delete-store@example.com')
+    await addMembership(user, tenant, 'owner')
+    const cookie = await loginAndGetCookie('dashboard-delete-store@example.com')
+
+    const response = await SELF.fetch(`https://test.local/api/dashboard/branches/${branchId}`, {
+      method: 'DELETE',
+      headers: { cookie },
+    })
+
+    expect(response.status, await response.clone().text()).toBe(200)
+    await expect(response.json()).resolves.toEqual({ deleted: true, branchId })
+    const remaining = await db().select({ id: branches.id }).from(branches).where(eq(branches.id, branchId))
+    expect(remaining).toEqual([])
+  })
+
+  it('protects stores that already have orders from deletion', async () => {
+    const tenant = await createTenant('Keep Store', 'dashboard-keep-store')
+    const branchId = await createBranch(tenant, 'Keep Store', 'keep-store')
+    const customerId = await createCustomer(tenant, 'Keep Customer')
+    await db().insert(orders).values({
+      id: newId('order'), tenantId: tenant, branchId, customerId,
+      orderNumber: 'KEEP-1', totalSen: 1000, idempotencyKey: newId('idem'),
+    })
+    const user = await createUser('dashboard-keep-store@example.com')
+    await addMembership(user, tenant, 'owner')
+    const cookie = await loginAndGetCookie('dashboard-keep-store@example.com')
+
+    const response = await SELF.fetch(`https://test.local/api/dashboard/branches/${branchId}`, {
+      method: 'DELETE',
+      headers: { cookie },
+    })
+
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toEqual({ error: 'branch_in_use' })
+  })
+
   it('only exposes a public store through its location link', async () => {
     const tenant = await createTenant('Location Parent', 'location-parent')
     await createBranch(tenant, 'Main location', 'main-location')

@@ -337,6 +337,61 @@ dashboardRoutes.patch('/branches/:branchId', requireRole('admin'), async (c) => 
   return c.json({ branchId, name: parsed.data.name })
 })
 
+dashboardRoutes.delete('/branches/:branchId', requireRole('admin'), async (c) => {
+  const tenantId = c.get('tenant').tenantId
+  const branchId = c.req.param('branchId')
+  const db = createDb(c.env)
+  const [branch] = await db.select({ id: branches.id, regionId: branches.regionId, isDefault: branches.isDefault, paymentQrKey: branches.paymentQrKey })
+    .from(branches)
+    .where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId)))
+    .limit(1)
+  if (!branch) return c.json({ error: 'not_found' }, 404)
+
+  const [orderReference] = await db.select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.tenantId, tenantId), eq(orders.branchId, branchId)))
+    .limit(1)
+  if (orderReference) return c.json({ error: 'branch_in_use' }, 409)
+
+  const branchCategories = await db.select({ id: categories.id })
+    .from(categories)
+    .where(and(eq(categories.tenantId, tenantId), eq(categories.branchId, branchId)))
+  const branchProducts = await db.select({ id: products.id, categoryId: products.categoryId })
+    .from(products)
+    .where(and(eq(products.tenantId, tenantId), eq(products.branchId, branchId)))
+  const productIds = branchProducts.map((product) => product.id)
+  const categoryIds = branchCategories.map((category) => category.id)
+  const imageKeys = productIds.length > 0
+    ? await db.select({ r2Key: productImages.r2Key })
+      .from(productImages)
+      .where(and(eq(productImages.tenantId, tenantId), inArray(productImages.productId, productIds)))
+    : []
+
+  const statements: any[] = []
+  if (productIds.length > 0) {
+    statements.push(db.delete(productImages).where(and(eq(productImages.tenantId, tenantId), inArray(productImages.productId, productIds))))
+    statements.push(db.delete(scheduledMealPrices).where(and(eq(scheduledMealPrices.tenantId, tenantId), inArray(scheduledMealPrices.productId, productIds))))
+    statements.push(db.delete(products).where(and(eq(products.tenantId, tenantId), inArray(products.id, productIds))))
+  }
+  if (categoryIds.length > 0) {
+    statements.push(db.delete(categories).where(and(eq(categories.tenantId, tenantId), inArray(categories.id, categoryIds))))
+  }
+  statements.push(db.delete(branches).where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId))))
+  await db.batch(statements as [any, ...any[]])
+
+  if (branch.paymentQrKey) await c.env.DOCS_BUCKET.delete(branch.paymentQrKey)
+  await Promise.all(imageKeys.map((image) => c.env.DOCS_BUCKET.delete(image.r2Key)))
+  if (branch.isDefault) {
+    const [replacement] = await db.select({ id: branches.id })
+      .from(branches)
+      .where(and(eq(branches.tenantId, tenantId), eq(branches.regionId, branch.regionId)))
+      .orderBy(asc(branches.name))
+      .limit(1)
+    if (replacement) await db.update(branches).set({ isDefault: true }).where(eq(branches.id, replacement.id))
+  }
+  return c.json({ deleted: true, branchId })
+})
+
 dashboardRoutes.post('/branches/:branchId/default', requireRole('admin'), async (c) => {
   const tenantId = c.get('tenant').tenantId
   const branchId = c.req.param('branchId')
