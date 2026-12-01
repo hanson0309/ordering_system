@@ -594,7 +594,7 @@ describe('tenant dashboard', () => {
     const defaultBranch = await db().select({ id: branches.id }).from(branches).where(eq(branches.tenantId, tenant)).limit(1)
     const categoryId = 'cat-default-copy'
     await db().insert(categories).values({ id: categoryId, tenantId: tenant, branchId: defaultBranch[0].id, name: 'Drinks', sortOrder: 0 })
-    await db().insert(products).values({ id: 'prod-default-copy', tenantId: tenant, branchId: defaultBranch[0].id, categoryId, name: 'Tea', priceSen: 500, isPublic: true, isAvailable: true })
+    await db().insert(products).values({ id: 'prod-default-copy', tenantId: tenant, branchId: defaultBranch[0].id, categoryId, name: 'Tea', priceSen: 500, isPublic: true, isAvailable: true, serviceDate: '2026-12-01', servicePeriod: 'lunch', orderCutoffAt: new Date('2026-12-01T01:00:00.000Z'), weeklyDay: 2, weeklyCutoffTime: '09:00' })
     const user = await createUser('dashboard-location-copy@example.com')
     await addMembership(user, tenant, 'admin')
     const cookie = await loginAndGetCookie('dashboard-location-copy@example.com')
@@ -608,6 +608,8 @@ describe('tenant dashboard', () => {
     const body = await response.json<{ branch: { id: string } }>()
     const copied = await db().select().from(products).where(eq(products.branchId, body.branch.id))
     expect(copied.map((product) => product.name)).toEqual(['Tea'])
+    expect(copied[0]).toMatchObject({ serviceDate: '2026-12-01', servicePeriod: 'lunch', weeklyDay: 2, weeklyCutoffTime: '09:00' })
+    expect(copied[0].orderCutoffAt).toEqual(new Date('2026-12-01T01:00:00.000Z'))
   })
 
   it('creates tenant-owned regions and requires a valid region for each store', async () => {
