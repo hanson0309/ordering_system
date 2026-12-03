@@ -1,3 +1,5 @@
+import type { ProductKitchenCategory, AddonKitchenCategory, KitchenFilters, KitchenReport } from '../../../../shared/kitchen'
+
 export interface StoreInfo {
   name: string
   slug: string
@@ -70,6 +72,7 @@ export interface DashboardOrder {
 }
 
 export interface DashboardProduct {
+  kitchenCategory: ProductKitchenCategory | null
   id: string
   categoryId: string | null
   categoryName: string | null
@@ -88,6 +91,7 @@ export interface DashboardProduct {
 }
 
 export interface DashboardAddonOption {
+  kitchenCategory?: AddonKitchenCategory | null
   id: string
   name: string
   priceSen: number
@@ -393,6 +397,7 @@ export function deleteDashboardCategory(categoryId: string, branchId?: string | 
 }
 
 export function createDashboardProduct(input: {
+  kitchenCategory?: ProductKitchenCategory | null
   name: string
   imageUrl?: string | null
   priceSen: number
@@ -418,6 +423,7 @@ export function createDashboardProduct(input: {
 }
 
 export function updateDashboardProduct(productId: string, input: Partial<{
+  kitchenCategory: ProductKitchenCategory | null
   name: string
   imageUrl: string | null
   priceSen: number
@@ -469,4 +475,32 @@ export function updateDashboardSettings(input: {
 /** priceSen is an integer count of sen (1/100 of a Ringgit). Never use floats for money. */
 export function formatSen(priceSen: number): string {
   return `RM ${(priceSen / 100).toFixed(2)}`
+}
+
+function kitchenQuery(filters: KitchenFilters) {
+  const query = new URLSearchParams({ date: filters.date, period: filters.period })
+  if (filters.regionId) query.set('regionId', filters.regionId)
+  if (filters.branchId) query.set('branchId', filters.branchId)
+  return query
+}
+
+export function getKitchenSummary(filters: KitchenFilters, signal?: AbortSignal) {
+  return request<KitchenReport>(`/dashboard/kitchen-summary?${kitchenQuery(filters)}`, { signal })
+}
+
+export async function downloadKitchenSummary(report: KitchenReport) {
+  const query = kitchenQuery(report.filters)
+  query.set('revision', report.revision)
+  const response = await fetch(`/api/dashboard/kitchen-summary/pdf?${query}`, { credentials: 'include' })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new ApiError(response.status, body?.error ?? 'unknown_error')
+  }
+  return response.blob()
+}
+
+export function sendKitchenSummary(report: KitchenReport) {
+  return request<{ sent: true; orderCount: number; revision: string }>(`/dashboard/kitchen-summary/send?${kitchenQuery(report.filters)}`, {
+    method: 'POST', body: JSON.stringify({ revision: report.revision }),
+  })
 }

@@ -4,6 +4,7 @@ import { authRoutes } from './routes/auth'
 import { membershipRoutes } from './routes/memberships'
 import { publicRoutes } from './routes/public'
 import { dashboardRoutes } from './routes/dashboard'
+import { kitchenRoutes } from './routes/kitchen'
 import { processDueNotifications } from './services/notifications'
 import type { Env, AppVariables } from './types'
 
@@ -30,6 +31,7 @@ app.get('/api/health', (c) => c.json({ ok: true, environment: c.env.ENVIRONMENT 
 
 app.route('/api/auth', authRoutes)
 app.route('/api', membershipRoutes)
+app.route('/api/dashboard/kitchen-summary', kitchenRoutes)
 app.route('/api/dashboard', dashboardRoutes)
 app.route('/api/public/:tenantSlug/:regionSlug/:storeSlug', publicRoutes)
 

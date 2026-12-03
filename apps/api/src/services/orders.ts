@@ -172,6 +172,9 @@ export async function createOrder(
     return sum + (resolved.priceSen + resolved.addonPriceSen) * item.quantity
   }, pricingRule?.deliveryFeeSen ?? 0)
 
+  const mealPeriods = new Set([...scheduleByItem.values()].map((item) => item.servicePeriod).filter(Boolean))
+  const preparationPeriod = branch?.deliveryPeriod ?? (mealPeriods.size === 1 ? [...mealPeriods][0] : null)
+
   for (let attempt = 0; attempt < 3; attempt++) {
     const orderId = newId('order')
     const orderNumber = generateOrderNumber()
@@ -194,6 +197,10 @@ export async function createOrder(
         tenantId,
         orderId,
         productNameSnapshot: productById.get(item.productId)!.name,
+        kitchenCategorySnapshot: productById.get(item.productId)!.kitchenCategory
+          ?? (isScheduledMeal(productById.get(item.productId)!) ? 'meal' : null),
+        preparationDateSnapshot: effectivePriceByProductId.get(keyForItem(item))!.serviceDate ?? malaysiaToday,
+        preparationPeriodSnapshot: effectivePriceByProductId.get(keyForItem(item))!.servicePeriod ?? preparationPeriod,
         unitPriceSenSnapshot: effectivePriceByProductId.get(keyForItem(item))!.priceSen + effectivePriceByProductId.get(keyForItem(item))!.addonPriceSen,
         quantity: item.quantity,
         optionsSnapshot: effectivePriceByProductId.get(keyForItem(item))!.addonSnapshot,

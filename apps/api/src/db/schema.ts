@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import type { ProductKitchenCategory, AddonKitchenCategory } from '../../../../shared/kitchen'
 import {
   sqliteTable,
   text,
@@ -191,6 +192,7 @@ export const products = sqliteTable('products', {
   // Money stored as integer sen (never floating point).
   priceSen: integer('price_sen').notNull(),
   addonConfig: text('addon_config', { mode: 'json' }),
+  kitchenCategory: text('kitchen_category').$type<ProductKitchenCategory>(),
   isPublic: integer('is_public', { mode: 'boolean' }).notNull().default(true),
   isAvailable: integer('is_available', { mode: 'boolean' }).notNull().default(true),
   serviceDate: text('service_date'),
@@ -300,12 +302,15 @@ export const orderItems = sqliteTable('order_items', {
   // Snapshots taken at order-creation time. Later edits to the product
   // (name, price, options) must never retroactively change past orders.
   productNameSnapshot: text('product_name_snapshot').notNull(),
+  kitchenCategorySnapshot: text('kitchen_category_snapshot').$type<ProductKitchenCategory>(),
+  preparationDateSnapshot: text('preparation_date_snapshot'),
+  preparationPeriodSnapshot: text('preparation_period_snapshot', { enum: ['lunch', 'dinner'] }),
   unitPriceSenSnapshot: integer('unit_price_sen_snapshot').notNull(),
   quantity: integer('quantity').notNull(),
   optionsSnapshot: text('options_snapshot', { mode: 'json' }).$type<Array<{
     groupId: string
     groupName: string
-    options: Array<{ optionId: string; optionName: string; quantity: number; unitPriceSen: number }>
+    options: Array<{ optionId: string; optionName: string; quantity: number; unitPriceSen: number; kitchenCategory?: AddonKitchenCategory }>
   }> | null>(),
   serviceDateSnapshot: text('service_date_snapshot'),
   servicePeriodSnapshot: text('service_period_snapshot', { enum: ['lunch', 'dinner'] }),
@@ -313,6 +318,7 @@ export const orderItems = sqliteTable('order_items', {
 }, (table) => [
   index('order_items_tenant_idx').on(table.tenantId),
   index('order_items_order_idx').on(table.orderId),
+  index('order_items_tenant_preparation_date_idx').on(table.tenantId, table.preparationDateSnapshot),
 ])
 
 // ---------------------------------------------------------------------------

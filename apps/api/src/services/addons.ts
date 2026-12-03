@@ -1,8 +1,11 @@
+import type { AddonKitchenCategory } from '../../../../shared/kitchen'
+
 export interface AddonOption {
   id: string
   name: string
   priceSen: number
   isAvailable: boolean
+  kitchenCategory?: AddonKitchenCategory | null
 }
 
 export interface AddonGroup {
@@ -26,6 +29,7 @@ export interface AddonSelectionSnapshot {
     optionName: string
     quantity: number
     unitPriceSen: number
+    kitchenCategory?: AddonKitchenCategory
   }>
 }
 
@@ -64,7 +68,9 @@ export function validateAddonSelection(
       if (quantity === 0) continue
       count += quantity
       totalSen += option.priceSen * quantity
-      options.push({ optionId, optionName: option.name, quantity, unitPriceSen: option.priceSen })
+      options.push({ optionId, optionName: option.name, quantity, unitPriceSen: option.priceSen,
+        ...(option.kitchenCategory ? { kitchenCategory: option.kitchenCategory } : {}),
+      })
     }
 
     const minSelections = Math.max(group.required ? 1 : 0, group.minSelections)
@@ -72,5 +78,9 @@ export function validateAddonSelection(
     if (options.length > 0) snapshot.push({ groupId: group.id, groupName: group.name, options })
   }
 
+  const riceSelections = snapshot.flatMap((group) => group.options)
+    .filter((option) => option.kitchenCategory === 'rice_large' || option.kitchenCategory === 'rice_small')
+    .reduce((sum, option) => sum + option.quantity, 0)
+  if (riceSelections > 1) throw new Error('invalid_rice_size_selection')
   return { totalSen, snapshot }
 }

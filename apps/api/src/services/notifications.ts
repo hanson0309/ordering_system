@@ -123,6 +123,14 @@ export async function sendOrderListNow(env: Env, tenantId: string, regionId?: st
   return orderCount
 }
 
+/** Explicit user-requested report delivery; never changes per-order notification state. */
+export async function sendKitchenDocument(env: Env, tenantId: string, pdf: Uint8Array, filename: string) {
+  const db = createDb(env)
+  const [tenant] = await db.select({ accountUserId: tenants.accountUserId }).from(tenants).where(eq(tenants.id, tenantId)).limit(1)
+  const credentials = await getTelegramCredentials(env, db, tenant?.accountUserId ?? null)
+  await sendDocument({ ...credentials, pdf, filename })
+}
+
 export async function processDueNotifications(env: Env, limit = 10) {
   const db = createDb(env)
   const settings = await db.select({ tenantId: tenantSettings.tenantId, accountUserId: tenants.accountUserId, sendTime: tenantSettings.orderListSendTime, lastSentDate: tenantSettings.orderListLastSentDate, organizationName: tenants.name }).from(tenantSettings).innerJoin(tenants, eq(tenants.id, tenantSettings.tenantId)).where(isNotNull(tenantSettings.orderListSendTime)).limit(limit)

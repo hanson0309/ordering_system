@@ -33,6 +33,7 @@ import { decryptSecret, encryptSecret } from '../services/secret-crypto'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
 import { parseMalaysiaCutoff } from '../services/scheduled-meals'
 import type { AppVariables, Env } from '../types'
+import { productKitchenCategories, addonKitchenCategories } from '../../../../shared/kitchen'
 
 export const dashboardRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 type DashboardContext = Context<{ Bindings: Env; Variables: AppVariables }>
@@ -320,7 +321,7 @@ dashboardRoutes.post('/branches', requireRole('admin'), async (c) => {
     for (const category of sourceCategories) categoryMap.set(category.id, newId('cat'))
     if (sourceCategories.length > 0) statements.push(db.insert(categories).values(sourceCategories.map((category) => ({ id: categoryMap.get(category.id)!, tenantId, branchId, name: category.name, sortOrder: category.sortOrder }))))
     const sourceProducts = await db.select().from(products).where(and(eq(products.tenantId, tenantId), branchPredicate(products, sourceBranchId)))
-    if (sourceProducts.length > 0) statements.push(db.insert(products).values(sourceProducts.map((product) => ({ id: newId('prod'), tenantId, branchId, categoryId: product.categoryId ? categoryMap.get(product.categoryId) ?? null : null, name: product.name, imageUrl: product.imageUrl, priceSen: product.priceSen, addonConfig: product.addonConfig, isPublic: product.isPublic, isAvailable: product.isAvailable, serviceDate: product.serviceDate, servicePeriod: product.servicePeriod, orderCutoffAt: product.orderCutoffAt, weeklyDay: product.weeklyDay, weeklyCutoffTime: product.weeklyCutoffTime }))))
+    if (sourceProducts.length > 0) statements.push(db.insert(products).values(sourceProducts.map((product) => ({ id: newId('prod'), tenantId, branchId, categoryId: product.categoryId ? categoryMap.get(product.categoryId) ?? null : null, name: product.name, imageUrl: product.imageUrl, priceSen: product.priceSen, addonConfig: product.addonConfig, kitchenCategory: product.kitchenCategory, isPublic: product.isPublic, isAvailable: product.isAvailable, serviceDate: product.serviceDate, servicePeriod: product.servicePeriod, orderCutoffAt: product.orderCutoffAt, weeklyDay: product.weeklyDay, weeklyCutoffTime: product.weeklyCutoffTime }))))
   }
   await db.batch(statements as [any, ...any[]])
   return c.json({ branch: { id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug: parsed.data.slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, isDefault: makeDefault }, syncedDefault: parsed.data.syncDefault }, 201)
@@ -960,6 +961,7 @@ dashboardRoutes.get('/products', async (c) => {
       weeklyDay: products.weeklyDay,
       weeklyCutoffTime: products.weeklyCutoffTime,
       addonConfig: products.addonConfig,
+      kitchenCategory: products.kitchenCategory,
     })
     .from(products)
     .leftJoin(
@@ -982,6 +984,7 @@ const productSchema = z.object({
   name: z.string().trim().min(1).max(160),
   imageUrl: z.string().regex(/^data:image\/(jpeg|png|webp);base64,/, 'invalid_image').max(2800000).nullable().optional(),
   priceSen: z.number().int().min(0).max(100000000),
+  kitchenCategory: z.enum(productKitchenCategories).nullable().optional(),
   categoryId: z.string().min(1).nullable().optional(),
   isPublic: z.boolean().optional(),
   isAvailable: z.boolean().optional(),
@@ -1004,6 +1007,7 @@ const productSchema = z.object({
         name: z.string().trim().min(1).max(120),
         priceSen: z.number().int().min(0).max(100000000),
         isAvailable: z.boolean(),
+        kitchenCategory: z.enum(addonKitchenCategories).nullable().optional(),
       })).max(100),
     }).refine((group) => group.minSelections <= group.maxSelections)).max(30),
   }).nullable().optional(),
@@ -1074,6 +1078,7 @@ dashboardRoutes.post('/products', requireRole('admin'), async (c) => {
     imageUrl: parsed.data.imageUrl ?? null,
     priceSen: parsed.data.priceSen,
     addonConfig: parsed.data.addonConfig ?? null,
+    kitchenCategory: parsed.data.kitchenCategory ?? (schedule?.servicePeriod ? 'meal' : null),
     categoryId: parsed.data.categoryId ?? null,
     isPublic: parsed.data.isPublic ?? true,
     isAvailable: parsed.data.isAvailable ?? true,
