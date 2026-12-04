@@ -42,6 +42,8 @@ import {
   updateDashboardPricingRule,
   deleteDashboardPricingRule,
   assignDashboardBranchPricingRule,
+  getDashboardAddonTemplates,
+  createDashboardAddonTemplate,
 } from '../lib/api'
 import type {
   DashboardCategory,
@@ -57,7 +59,7 @@ import type {
   DashboardPricingRule,
   DashboardAddonConfig,
   DashboardAddonGroup,
-  DashboardAddonOption,
+  DashboardAddonTemplate,
 } from '../lib/api'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { compressImage } from '../lib/image'
@@ -67,11 +69,13 @@ import { selectBranchId } from '../lib/branchSelection'
 import { buildStoreCreationInput, groupStoresForActiveRegion } from '../lib/storeManagement'
 import { validateScheduledMealDraft } from '../lib/pricingRules'
 import { formatMalaysiaTime, getProductKind, type ProductKind } from '../lib/productSchedule'
-import { getProductAddonConfig } from '../lib/productAddons'
+import { copyAddonTemplateGroup, getProductAddonConfig } from '../lib/productAddons'
 
 import KitchenSummaryPanel from '../components/KitchenSummaryPanel'
 import KitchenCategorySelect from '../components/KitchenCategorySelect'
-import type { ProductKitchenCategory, AddonKitchenCategory } from '../../../../shared/kitchen'
+import AddonGroupEditor from '../components/AddonGroupEditor'
+import AddonTemplateManager from '../components/AddonTemplateManager'
+import type { ProductKitchenCategory } from '../../../../shared/kitchen'
 
 type Tab = 'overview' | 'orders' | 'catalog' | 'stores' | 'settings' | 'users'
 export default function DashboardPage() {
@@ -90,6 +94,7 @@ export default function DashboardPage() {
   const [allBranches, setAllBranches] = useState<DashboardBranch[]>([])
   const [regions, setRegions] = useState<DashboardRegion[]>([])
   const [pricingRules, setPricingRules] = useState<DashboardPricingRule[]>([])
+  const [addonTemplates, setAddonTemplates] = useState<DashboardAddonTemplate[]>([])
   const [activeRegionId, setActiveRegionId] = useState<string | null>(null)
   const [activeBranchId, setActiveBranchId] = useState<string | null>(null)
   const [settings, setSettings] = useState<DashboardSettings | null>(null)
@@ -135,7 +140,7 @@ export default function DashboardPage() {
       setBranches(branchRes.branches)
       const selectedBranchId = selectBranchId(branchRes.branches, activeBranchId, branchOverride)
       setActiveBranchId(selectedBranchId)
-      const [summaryRes, ordersRes, productsRes, categoriesRes, settingsRes, usersRes, pricingRulesRes] = await Promise.all([
+      const [summaryRes, ordersRes, productsRes, categoriesRes, settingsRes, usersRes, pricingRulesRes, addonTemplatesRes] = await Promise.all([
         getDashboardSummary(null, analyticsPeriod, selectedRegionId),
         getDashboardOrders({ limit: 50, regionId: selectedRegionId }),
         getDashboardProducts(selectedBranchId),
@@ -143,6 +148,7 @@ export default function DashboardPage() {
         getDashboardSettings(),
         orgs.isPlatformAdmin ? getDashboardUsers() : Promise.resolve({ users: [] as DashboardUser[] }),
         getDashboardPricingRules(),
+        getDashboardAddonTemplates(),
       ])
       setSummary(summaryRes)
       setOrders(ordersRes.orders.map((order) => order.notificationError ? { ...order, notificationStatus: order.notificationError } : order))
@@ -151,6 +157,7 @@ export default function DashboardPage() {
       setSettings(settingsRes)
       setDashboardUsers(usersRes.users)
       setPricingRules(pricingRulesRes.pricingRules)
+      setAddonTemplates(addonTemplatesRes.templates)
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         navigate('/dashboard/login', { replace: true })
@@ -207,6 +214,11 @@ export default function DashboardPage() {
     } catch {
       setError(t('Unable to switch organization.'))
     }
+  }
+
+  async function refreshAddonTemplates() {
+    const result = await getDashboardAddonTemplates()
+    setAddonTemplates(result.templates)
   }
 
   async function handleLogout() {
@@ -290,7 +302,7 @@ export default function DashboardPage() {
           {newOrderCount > 0 && <button type="button" onClick={() => { setNewOrderCount(0); setTab('orders') }} className="mb-4 w-full rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm font-medium text-amber-900">{t('There are {count} new orders. Click to view.', { count: newOrderCount })}</button>}
           {tab === 'overview' && <Overview summary={summary} period={analyticsPeriod} analyticsLoading={analyticsLoading} onPeriodChange={handleAnalyticsPeriodChange} orders={orders} onRetryNotification={handleRetryNotification} />}
           {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} canManage={canManageCatalog} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} onRetryNotification={handleRetryNotification} /></div>}
-          {tab === 'catalog' && <Catalog products={products} categories={categories} pricingRules={pricingRules} branchId={activeBranchId} canManage={canManageCatalog} onCreated={loadDashboard} />}
+          {tab === 'catalog' && <Catalog key={activeTenantId} products={products} categories={categories} pricingRules={pricingRules} addonTemplates={addonTemplates} branchId={activeBranchId} canManage={canManageCatalog} onCreated={loadDashboard} onTemplatesChanged={refreshAddonTemplates} />}
           {tab === 'stores' && <Stores tenantSlug={activeOrganization.slug} regions={regions} activeRegionId={activeRegionId} allBranches={allBranches} pricingRules={pricingRules} canManage={canManageCatalog} onBranchesChanged={loadDashboard} />}
           {tab === 'settings' && <div className="space-y-6"><Settings settings={settings} canManage={canManageCatalog} onSaved={loadDashboard} />{isPlatformAdmin && <TelegramSettings />}</div>}
           {tab === 'users' && isPlatformAdmin && <Users users={dashboardUsers} onCreated={loadDashboard} />}
@@ -480,7 +492,7 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
   </div>
 }
 
-function Catalog({ products, categories, pricingRules, branchId, canManage, onCreated }: { products: DashboardProduct[]; categories: DashboardCategory[]; pricingRules: DashboardPricingRule[]; branchId: string | null; canManage: boolean; onCreated: () => Promise<void> }) {
+function Catalog({ products, categories, pricingRules, addonTemplates, branchId, canManage, onCreated, onTemplatesChanged }: { products: DashboardProduct[]; categories: DashboardCategory[]; pricingRules: DashboardPricingRule[]; addonTemplates: DashboardAddonTemplate[]; branchId: string | null; canManage: boolean; onCreated: () => Promise<void>; onTemplatesChanged: () => Promise<void> }) {
   const { t } = useLanguage()
   const [productName, setProductName] = useState('')
   const [price, setPrice] = useState('')
@@ -512,6 +524,14 @@ function Catalog({ products, categories, pricingRules, branchId, canManage, onCr
   const [imageLoading, setImageLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [templateSaving, setTemplateSaving] = useState(false)
+
+  async function saveGroupAsTemplate(name: string, group: DashboardAddonGroup) {
+    setTemplateSaving(true); setError(null)
+    try { await createDashboardAddonTemplate({ name, group }); await onTemplatesChanged() }
+    catch { setError(t('Template could not be saved. Check its limits and option names.')); throw new Error('template_save_failed') }
+    finally { setTemplateSaving(false) }
+  }
 
   async function addCategory(event: FormEvent) {
     event.preventDefault()
@@ -635,16 +655,17 @@ function Catalog({ products, categories, pricingRules, branchId, canManage, onCr
   }
 
   return <div className="space-y-6">
+    <AddonTemplateManager templates={addonTemplates} canManage={canManage} onChanged={onTemplatesChanged} />
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">{t('Product catalog')}</h2><p className="mt-1 text-sm text-slate-500">{t("Manage products in the current organization's public stores.")}</p></div>{!canManage && <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-500">{t('Read only')}</span>}</div>
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
       {canManage && <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="flex gap-1 rounded-md bg-slate-200/70 p-1"><button type="button" onClick={() => setKind('add_on')} className={`rounded px-3 py-1.5 text-sm ${kind === 'add_on' ? 'bg-white shadow-sm' : 'text-slate-600'}`}>Add-on</button><button type="button" onClick={() => setKind('scheduled_meal')} className={`rounded px-3 py-1.5 text-sm ${kind === 'scheduled_meal' ? 'bg-white shadow-sm' : 'text-slate-600'}`}>One-time meal</button><button type="button" onClick={() => setKind('recurring_meal')} className={`rounded px-3 py-1.5 text-sm ${kind === 'recurring_meal' ? 'bg-white shadow-sm' : 'text-slate-600'}`}>Weekly meal</button></div>{kind !== 'add_on' && <div className="mt-3 grid gap-3 md:grid-cols-3">{kind === 'recurring_meal' ? <><label className="text-sm font-medium">Repeat every week<select value={weeklyDay} onChange={(event) => setWeeklyDay(Number(event.target.value))} className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5"><option value={1}>Monday</option><option value={2}>Tuesday</option><option value={3}>Wednesday</option><option value={4}>Thursday</option><option value={5}>Friday</option></select></label><label className="text-sm font-medium">Meal period<select value={servicePeriod} onChange={(event) => { const next = event.target.value as 'lunch' | 'dinner'; setServicePeriod(next); setWeeklyCutoffTime(next === 'lunch' ? '09:00' : '13:00') }} className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5"><option value="lunch">Lunch</option><option value="dinner">Dinner</option></select></label><label className="text-sm font-medium">Order cutoff, Malaysia time<input value={weeklyCutoffTime} onChange={(event) => setWeeklyCutoffTime(event.target.value)} type="time" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label></> : <><label className="text-sm font-medium">Service date<input value={serviceDate} onChange={(event) => setServiceDate(event.target.value)} type="date" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label><label className="text-sm font-medium">Meal period<select value={servicePeriod} onChange={(event) => { const next = event.target.value as 'lunch' | 'dinner'; setServicePeriod(next); setCutoffMalaysiaTime(next === 'lunch' ? '09:00' : '13:00') }} className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5"><option value="lunch">Lunch</option><option value="dinner">Dinner</option></select></label><label className="text-sm font-medium">Cutoff, Malaysia time<input value={cutoffMalaysiaTime} onChange={(event) => setCutoffMalaysiaTime(event.target.value)} type="time" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label></>}{pricingRules.filter((rule) => rule.isActive).length === 0 && <p className="col-span-full text-sm text-amber-800">Assign a price rule to this location before publishing a meal.</p>}</div>}</div>}
-      {canManage && <div className="mt-4 space-y-3 border-t border-slate-100 pt-4"><div className="grid gap-3 md:grid-cols-[1fr_140px_180px_auto]"><input value={productName} onChange={(event) => setProductName(event.target.value)} placeholder={t('Product name')} aria-label={t('Product name')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" /><input value={price} onChange={(event) => setPrice(event.target.value)} placeholder={t('Price RM')} type="number" min="0" step="0.01" aria-label={t('Price RM')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" /><select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} aria-label={t('Product category')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="">{t('Uncategorized')}</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select><button type="button" onClick={() => void addProduct()} disabled={saving || imageLoading} className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{t('Add product')}</button></div><div className="flex flex-wrap items-center gap-3"><label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50"><input type="file" accept="image/*" onChange={(event) => void handleImage(event, 'new')} className="sr-only" />{imageLoading ? t('Image is being optimized...') : imageUrl ? t('Change image') : t('Upload image')}</label>{imageUrl && <><img src={imageUrl} alt={t('Product image')} className="h-12 w-12 rounded-lg object-cover" /><button type="button" onClick={() => setImageUrl(null)} className="text-xs font-medium text-red-600">{t('Remove image')}</button></>}</div><KitchenCategorySelect allowUnclassified={kind === 'add_on'} value={kitchenCategory || (kind === 'add_on' ? '' : 'meal')} onChange={(value) => setKitchenCategory(value as ProductKitchenCategory | '')} />{kind !== 'add_on' && <AddonConfigEditor config={newAddonConfig} onChange={setNewAddonConfig} />}</div>}
+      {canManage && <div className="mt-4 space-y-3 border-t border-slate-100 pt-4"><div className="grid gap-3 md:grid-cols-[1fr_140px_180px_auto]"><input value={productName} onChange={(event) => setProductName(event.target.value)} placeholder={t('Product name')} aria-label={t('Product name')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" /><input value={price} onChange={(event) => setPrice(event.target.value)} placeholder={t('Price RM')} type="number" min="0" step="0.01" aria-label={t('Price RM')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" /><select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} aria-label={t('Product category')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="">{t('Uncategorized')}</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select><button type="button" onClick={() => void addProduct()} disabled={saving || imageLoading} className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{t('Add product')}</button></div><div className="flex flex-wrap items-center gap-3"><label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50"><input type="file" accept="image/*" onChange={(event) => void handleImage(event, 'new')} className="sr-only" />{imageLoading ? t('Image is being optimized...') : imageUrl ? t('Change image') : t('Upload image')}</label>{imageUrl && <><img src={imageUrl} alt={t('Product image')} className="h-12 w-12 rounded-lg object-cover" /><button type="button" onClick={() => setImageUrl(null)} className="text-xs font-medium text-red-600">{t('Remove image')}</button></>}</div><KitchenCategorySelect allowUnclassified={kind === 'add_on'} value={kitchenCategory || (kind === 'add_on' ? '' : 'meal')} onChange={(value) => setKitchenCategory(value as ProductKitchenCategory | '')} />{kind !== 'add_on' && <AddonTemplateConfigEditor config={newAddonConfig} onChange={setNewAddonConfig} templates={addonTemplates} onSaveAsTemplate={saveGroupAsTemplate} templateSaving={templateSaving} />}</div>}
     </section>
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <div className="border-b border-slate-200 px-4 py-4"><h3 className="font-semibold">{t('Existing products')}</h3></div>
       {products.length === 0 ? <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No products yet.')}</p> : <div className="divide-y divide-slate-100">{products.map((product) => editingId === product.id
-        ? <ProductEditPanel key={product.id} categories={categories} name={editingName} price={editingPrice} categoryId={editingCategoryId} imageUrl={editingImageUrl} available={editingAvailable} kind={editingKind} serviceDate={editingServiceDate} servicePeriod={editingServicePeriod} cutoffMalaysiaTime={editingCutoffMalaysiaTime} weeklyDay={editingWeeklyDay} weeklyCutoffTime={editingWeeklyCutoffTime} kitchenCategory={editingKitchenCategory} onKitchenCategoryChange={(value) => setEditingKitchenCategory(value as ProductKitchenCategory | '')} addonConfig={editingAddonConfig} onAddonConfigChange={setEditingAddonConfig} saving={saving} imageLoading={imageLoading} onNameChange={setEditingName} onPriceChange={setEditingPrice} onCategoryChange={setEditingCategoryId} onImage={(event) => void handleImage(event, 'edit')} onImageRemove={() => setEditingImageUrl(null)} onAvailableChange={setEditingAvailable} onKindChange={setEditingKind} onServiceDateChange={setEditingServiceDate} onServicePeriodChange={setEditingServicePeriod} onCutoffChange={setEditingCutoffMalaysiaTime} onWeeklyDayChange={setEditingWeeklyDay} onWeeklyCutoffChange={setEditingWeeklyCutoffTime} onSave={() => void saveProduct(product.id)} onCancel={cancelEditing} />
+        ? <ProductEditPanel key={product.id} categories={categories} name={editingName} price={editingPrice} categoryId={editingCategoryId} imageUrl={editingImageUrl} available={editingAvailable} kind={editingKind} serviceDate={editingServiceDate} servicePeriod={editingServicePeriod} cutoffMalaysiaTime={editingCutoffMalaysiaTime} weeklyDay={editingWeeklyDay} weeklyCutoffTime={editingWeeklyCutoffTime} kitchenCategory={editingKitchenCategory} onKitchenCategoryChange={(value) => setEditingKitchenCategory(value as ProductKitchenCategory | '')} addonConfig={editingAddonConfig} onAddonConfigChange={setEditingAddonConfig} addonTemplates={addonTemplates} onSaveGroupAsTemplate={saveGroupAsTemplate} templateSaving={templateSaving} saving={saving} imageLoading={imageLoading} onNameChange={setEditingName} onPriceChange={setEditingPrice} onCategoryChange={setEditingCategoryId} onImage={(event) => void handleImage(event, 'edit')} onImageRemove={() => setEditingImageUrl(null)} onAvailableChange={setEditingAvailable} onKindChange={setEditingKind} onServiceDateChange={setEditingServiceDate} onServicePeriodChange={setEditingServicePeriod} onCutoffChange={setEditingCutoffMalaysiaTime} onWeeklyDayChange={setEditingWeeklyDay} onWeeklyCutoffChange={setEditingWeeklyCutoffTime} onSave={() => void saveProduct(product.id)} onCancel={cancelEditing} />
         : <div key={product.id} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"><div className="flex min-w-0 items-center gap-3">{product.imageUrl && <img src={product.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />}<div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="break-words font-medium">{product.name}</p><span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600">{productKindLabel(getProductKind(product))}</span></div><p className="text-sm text-slate-500">{formatSen(product.priceSen)} · {product.categoryName ?? t('Uncategorized')}</p></div></div><div className="flex flex-wrap items-center gap-2"><button type="button" disabled={!canManage} onClick={() => startEditing(product)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">{t('Edit')}</button><button type="button" disabled={!canManage} onClick={() => void toggleAvailability(product)} className={`rounded-full px-2.5 py-1 text-xs font-medium ${product.isAvailable ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{product.isAvailable ? t('Available') : t('Unavailable')}</button><button type="button" disabled={!canManage} onClick={() => void deleteProduct(product)} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50">{t('Delete')}</button></div></div>)} </div>}
     </section>
     <section className="rounded-xl border border-slate-200 bg-white p-4"><h3 className="font-semibold">{t('Categories')}</h3>{canManage && <form onSubmit={addCategory} className="mt-3 flex gap-2"><input required value={categoryName} onChange={(event) => setCategoryName(event.target.value)} placeholder={t('New category name')} aria-label={t('New category name')} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" /><button type="submit" disabled={saving} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-50">{t('Add category')}</button></form>}<div className="mt-4 flex flex-wrap gap-2">{categories.map((category) => <span key={category.id} className="inline-flex items-center gap-2 rounded-full bg-slate-100 pl-3 pr-2 py-1 text-sm text-slate-600">{category.name}{canManage && <button type="button" disabled={saving} onClick={() => void deleteCategory(category)} className="rounded-full px-1.5 py-0.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50">{t('Delete')}</button>}</span>)}</div></section>
@@ -670,6 +691,9 @@ type ProductEditPanelProps = {
   weeklyCutoffTime: string
   addonConfig: DashboardAddonConfig
   kitchenCategory: string
+  addonTemplates: DashboardAddonTemplate[]
+  onSaveGroupAsTemplate: (name: string, group: DashboardAddonGroup) => Promise<void>
+  templateSaving: boolean
   onKitchenCategoryChange: (value: string) => void
   onAddonConfigChange: (value: DashboardAddonConfig) => void
   saving: boolean
@@ -690,7 +714,7 @@ type ProductEditPanelProps = {
   onCancel: () => void
 }
 
-function ProductEditPanel({ kitchenCategory, onKitchenCategoryChange, categories, name, price, categoryId, imageUrl, available, kind, serviceDate, servicePeriod, cutoffMalaysiaTime, weeklyDay, weeklyCutoffTime, addonConfig, onAddonConfigChange, saving, imageLoading, onNameChange, onPriceChange, onCategoryChange, onImage, onImageRemove, onAvailableChange, onKindChange, onServiceDateChange, onServicePeriodChange, onCutoffChange, onWeeklyDayChange, onWeeklyCutoffChange, onSave, onCancel }: ProductEditPanelProps) {
+function ProductEditPanel({ kitchenCategory, onKitchenCategoryChange, categories, name, price, categoryId, imageUrl, available, kind, serviceDate, servicePeriod, cutoffMalaysiaTime, weeklyDay, weeklyCutoffTime, addonConfig, onAddonConfigChange, addonTemplates, onSaveGroupAsTemplate, templateSaving, saving, imageLoading, onNameChange, onPriceChange, onCategoryChange, onImage, onImageRemove, onAvailableChange, onKindChange, onServiceDateChange, onServicePeriodChange, onCutoffChange, onWeeklyDayChange, onWeeklyCutoffChange, onSave, onCancel }: ProductEditPanelProps) {
   return <div className="space-y-3 bg-slate-50 px-4 py-4">
     <div className="grid gap-3 md:grid-cols-[1fr_140px_180px]">
       <input value={name} onChange={(event) => onNameChange(event.target.value)} aria-label="Product name" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
@@ -706,44 +730,38 @@ function ProductEditPanel({ kitchenCategory, onKitchenCategoryChange, categories
       {kind === 'recurring_meal' && <label className="text-sm font-medium">Order cutoff, Malaysia time<input value={weeklyCutoffTime} onChange={(event) => onWeeklyCutoffChange(event.target.value)} type="time" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label>}
     </div>
     <KitchenCategorySelect allowUnclassified={kind === 'add_on'} value={kitchenCategory || (kind === 'add_on' ? '' : 'meal')} onChange={onKitchenCategoryChange} />
-    <AddonConfigEditor config={addonConfig} onChange={onAddonConfigChange} />
+    <AddonTemplateConfigEditor config={addonConfig} onChange={onAddonConfigChange} templates={addonTemplates} onSaveAsTemplate={onSaveGroupAsTemplate} templateSaving={templateSaving} />
     <div className="flex flex-wrap items-center gap-3"><label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"><input type="file" accept="image/*" onChange={onImage} className="sr-only" />{imageLoading ? 'Image is being optimized...' : imageUrl ? 'Change image' : 'Upload image'}</label>{imageUrl && <><img src={imageUrl} alt="Product image" className="h-12 w-12 rounded-lg object-cover" /><button type="button" onClick={onImageRemove} className="text-xs font-medium text-red-600">Remove image</button></>}<label className="inline-flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={available} onChange={(event) => onAvailableChange(event.target.checked)} />Available</label></div>
     <div className="flex flex-wrap gap-2"><button type="button" disabled={saving || imageLoading} onClick={onSave} className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">Save changes</button><button type="button" disabled={saving} onClick={onCancel} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50">Cancel</button></div>
     <p className="text-xs text-slate-500">Editing {productKindLabel(kind)} settings.</p>
   </div>
 }
 
-function AddonConfigEditor({ config, onChange }: { config: DashboardAddonConfig; onChange: (value: DashboardAddonConfig) => void }) {
+function AddonTemplateConfigEditor({ config, onChange, templates, onSaveAsTemplate, templateSaving }: { config: DashboardAddonConfig; onChange: (value: DashboardAddonConfig) => void; templates: DashboardAddonTemplate[]; onSaveAsTemplate: (name: string, group: DashboardAddonGroup) => Promise<void>; templateSaving: boolean }) {
   const { t } = useLanguage()
-  function updateGroup(groupId: string, update: (group: DashboardAddonGroup) => DashboardAddonGroup) {
-    onChange({ groups: config.groups.map((group) => group.id === groupId ? update(group) : group) })
-  }
-  function updateOption(groupId: string, optionId: string, update: (option: DashboardAddonOption) => DashboardAddonOption) {
-    updateGroup(groupId, (group) => ({ ...group, options: group.options.map((option) => option.id === optionId ? update(option) : option) }))
+  const [selectedTemplateId, setSelectedTemplateId] = useState('')
+  const [templateError, setTemplateError] = useState<string | null>(null)
+
+  function updateGroup(groupId: string, group: DashboardAddonGroup) {
+    onChange({ groups: config.groups.map((item) => item.id === groupId ? group : item) })
   }
   function addGroup() {
-    onChange({ groups: [...config.groups, { id: crypto.randomUUID(), name: '', required: false, minSelections: 0, maxSelections: 1, options: [] }] })
+    if (config.groups.length >= 30) { setTemplateError(t('A dish can have at most 30 add-on groups.')); return }
+    onChange({ groups: [...config.groups, { id: crypto.randomUUID(), name: '', selectionMode: 'quantity', required: false, minSelections: 0, maxSelections: 1, options: [] }] })
   }
+  function applyTemplate() {
+    const template = templates.find((item) => item.id === selectedTemplateId)
+    if (!template) return
+    if (config.groups.length >= 30) { setTemplateError(t('A dish can have at most 30 add-on groups.')); return }
+    setTemplateError(null)
+    onChange({ groups: [...config.groups, copyAddonTemplateGroup(template.group)] })
+  }
+
   return <section className="space-y-3 border-t border-slate-200 pt-3">
-    <div className="flex items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Menu add-ons</h3><p className="text-xs text-slate-500">Configure free or paid choices for this menu item.</p></div><button type="button" onClick={addGroup} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">Add group</button></div>
-    {config.groups.map((group) => <div key={group.id} className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
-      <label className="block text-sm font-medium">{t('Choice style')}
-        <select value={group.selectionMode ?? 'quantity'} onChange={(event) => updateGroup(group.id, (item) => ({
-          ...item,
-          selectionMode: event.target.value as DashboardAddonGroup['selectionMode'],
-          ...(event.target.value === 'single' ? { minSelections: item.required || item.minSelections > 0 ? 1 : 0, maxSelections: 1 } : {}),
-        }))} className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm">
-          <option value="single">{t('Single choice — rice size')}</option>
-          <option value="multiple">{t('Checkboxes — preferences')}</option>
-          <option value="quantity">{t('Quantities — extra toppings')}</option>
-        </select>
-        <span className="mt-1 block text-xs font-normal text-slate-500">{t('Choices apply to each portion. Use separate groups for rice, preferences and paid extras.')}</span>
-      </label>
-      <div className="grid gap-3 sm:grid-cols-[1fr_100px_100px_auto]"><label className="text-xs font-medium text-slate-600">Group name<input value={group.name} onChange={(event) => updateGroup(group.id, (item) => ({ ...item, name: event.target.value }))} placeholder="Toppings" className="mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><label className="text-xs font-medium text-slate-600">Min<input type="number" min="0" max={group.selectionMode === 'single' ? 1 : 100} value={group.minSelections} onChange={(event) => updateGroup(group.id, (item) => ({ ...item, minSelections: Math.min(group.selectionMode === 'single' ? 1 : 100, Math.max(0, Number(event.target.value))), maxSelections: Math.max(item.maxSelections, Math.min(group.selectionMode === 'single' ? 1 : 100, Number(event.target.value))), required: Number(event.target.value) > 0 }))} className="mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><label className="text-xs font-medium text-slate-600">Max<input type="number" min="0" max="100" disabled={group.selectionMode === 'single'} value={group.maxSelections} onChange={(event) => updateGroup(group.id, (item) => ({ ...item, maxSelections: Math.max(item.minSelections, Number(event.target.value)) }))} className="mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><button type="button" onClick={() => onChange({ groups: config.groups.filter((item) => item.id !== group.id) })} aria-label="Delete group" className="self-end px-2 py-1.5 text-sm text-red-700">Delete</button></div>
-      <label className="inline-flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={group.required} onChange={(event) => updateGroup(group.id, (item) => ({ ...item, required: event.target.checked, minSelections: event.target.checked ? Math.max(1, item.minSelections) : 0, maxSelections: event.target.checked ? Math.max(1, item.maxSelections) : item.maxSelections }))} />Required</label>
-      <div className="space-y-2">{group.options.map((option) => <div key={option.id} className="grid items-center gap-2 sm:grid-cols-[1fr_130px_180px_auto_auto]"><input value={option.name} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, name: event.target.value }))} placeholder="Extra egg" aria-label="Add-on name" className="min-w-0 rounded border border-slate-300 px-2 py-1.5 text-sm" /><label className="text-xs text-slate-500">Price (RM)<input type="number" min="0" step="0.01" value={(option.priceSen / 100).toFixed(2)} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, priceSen: Math.max(0, Math.round(Number(event.target.value || 0) * 100)) }))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><KitchenCategorySelect addon value={option.kitchenCategory ?? null} onChange={(value) => updateOption(group.id, option.id, (item) => ({ ...item, kitchenCategory: (value || null) as AddonKitchenCategory | null }))} /><label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={option.isAvailable} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, isAvailable: event.target.checked }))} />Available</label><button type="button" aria-label="Delete option" onClick={() => updateGroup(group.id, (item) => ({ ...item, options: item.options.filter((entry) => entry.id !== option.id) }))} className="px-2 py-1.5 text-sm text-red-700">×</button></div>)}</div>
-      <button type="button" onClick={() => updateGroup(group.id, (item) => ({ ...item, options: [...item.options, { id: crypto.randomUUID(), name: '', priceSen: 0, isAvailable: true }] }))} className="rounded border border-slate-300 px-2 py-1.5 text-xs">Add option</button>
-    </div>)}
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">{t('Menu add-ons')}</h3><p className="text-xs text-slate-500">{t('Configure free or paid choices for this menu item.')}</p></div><button type="button" onClick={addGroup} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">{t('Add group')}</button></div>
+    {templates.length > 0 && <div className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 sm:flex-row sm:items-end"><label className="min-w-0 flex-1 text-xs font-medium text-amber-950">{t('Apply saved template')}<select value={selectedTemplateId} onChange={(event) => setSelectedTemplateId(event.target.value)} className="mt-1 block min-h-10 w-full rounded border border-amber-300 bg-white px-2 text-sm text-slate-900"><option value="">{t('Choose a template')}</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.name} · {template.group.name}</option>)}</select></label><button type="button" disabled={!selectedTemplateId} onClick={applyTemplate} className="rounded bg-amber-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{t('Apply template')}</button></div>}
+    {templateError && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-xs text-red-700">{templateError}</p>}
+    {config.groups.map((group) => <AddonGroupEditor key={group.id} group={group} onChange={(next) => updateGroup(group.id, next)} onDelete={() => onChange({ groups: config.groups.filter((item) => item.id !== group.id) })} onSaveAsTemplate={onSaveAsTemplate} saving={templateSaving} />)}
   </section>
 }
 

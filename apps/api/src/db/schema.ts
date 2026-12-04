@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { ProductKitchenCategory, AddonKitchenCategory } from '../../../../shared/kitchen'
+import type { AddonGroup } from '../../../../shared/addons'
 import {
   sqliteTable,
   text,
@@ -207,6 +208,17 @@ export const products = sqliteTable('products', {
   index('products_tenant_idx').on(table.tenantId),
   index('products_branch_idx').on(table.tenantId, table.branchId),
   index('products_tenant_category_idx').on(table.tenantId, table.categoryId),
+])
+
+export const addonTemplates = sqliteTable('addon_templates', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull().references(() => tenants.id),
+  name: text('name').notNull(),
+  group: text('group_config', { mode: 'json' }).notNull().$type<AddonGroup>(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+}, (table) => [
+  index('addon_templates_tenant_name_idx').on(table.tenantId, table.name),
 ])
 
 export const scheduledMealPrices = sqliteTable('scheduled_meal_prices', {

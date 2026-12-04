@@ -113,6 +113,14 @@ export interface DashboardAddonConfig {
   groups: DashboardAddonGroup[]
 }
 
+export interface DashboardAddonTemplate {
+  id: string
+  name: string
+  group: DashboardAddonGroup
+  createdAt: string
+  updatedAt: string
+}
+
 export interface DashboardPricingRule {
   id: string
   name: string
@@ -451,6 +459,26 @@ export function deleteDashboardProduct(productId: string, branchId?: string | nu
   return request<{ deleted: true }>(`/dashboard/products/${productId}${branchSuffix(branchId)}`, {
     method: 'DELETE',
   })
+}
+
+export function getDashboardAddonTemplates() {
+  return request<{ templates: DashboardAddonTemplate[] }>('/dashboard/addon-templates')
+}
+
+export function createDashboardAddonTemplate(input: { name: string; group: DashboardAddonGroup }) {
+  return request<{ template: DashboardAddonTemplate }>('/dashboard/addon-templates', {
+    method: 'POST', body: JSON.stringify(input),
+  })
+}
+
+export function updateDashboardAddonTemplate(templateId: string, input: Partial<{ name: string; group: DashboardAddonGroup }>) {
+  return request<{ template: DashboardAddonTemplate }>(`/dashboard/addon-templates/${templateId}`, {
+    method: 'PATCH', body: JSON.stringify(input),
+  })
+}
+
+export function deleteDashboardAddonTemplate(templateId: string) {
+  return request<{ deleted: true }>(`/dashboard/addon-templates/${templateId}`, { method: 'DELETE' })
 }
 
 export interface DashboardSettings {

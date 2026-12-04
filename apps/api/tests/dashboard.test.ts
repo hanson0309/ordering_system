@@ -23,6 +23,88 @@ import {
 } from './helpers'
 
 describe('tenant dashboard', () => {
+  it('manages reusable add-on templates within the active organization', async () => {
+    const firstTenant = await createTenant('Template One', 'template-one')
+    const secondTenant = await createTenant('Template Two', 'template-two')
+    const user = await createUser('dashboard-addon-templates@example.com')
+    await addMembership(user, firstTenant, 'owner')
+    await addMembership(user, secondTenant, 'owner')
+    let cookie = await loginAndGetCookie('dashboard-addon-templates@example.com')
+    cookie = (await switchOrganization(cookie, firstTenant)).cookie
+    const templateInput = {
+      name: 'Standard toppings',
+      group: {
+        id: 'source-group',
+        name: 'Toppings',
+        selectionMode: 'quantity',
+        required: false,
+        minSelections: 0,
+        maxSelections: 3,
+        options: [{ id: 'source-egg', name: 'Egg', priceSen: 150, isAvailable: true, kitchenCategory: 'extra_meat' }],
+      },
+    }
+
+    const created = await SELF.fetch('https://test.local/api/dashboard/addon-templates', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(templateInput),
+    })
+    expect(created.status, await created.clone().text()).toBe(201)
+    const createdBody = await created.json<{ template: { id: string; name: string } }>()
+    expect(createdBody.template).toMatchObject(templateInput)
+
+    const listed = await SELF.fetch('https://test.local/api/dashboard/addon-templates', { headers: { cookie } })
+    expect(listed.status).toBe(200)
+    await expect(listed.json()).resolves.toMatchObject({ templates: [{ id: createdBody.template.id, ...templateInput }] })
+
+    const renamed = await SELF.fetch(`https://test.local/api/dashboard/addon-templates/${createdBody.template.id}`, {
+      method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Premium toppings' }),
+    })
+    expect(renamed.status).toBe(200)
+    await expect(renamed.json()).resolves.toMatchObject({ template: { id: createdBody.template.id, name: 'Premium toppings', group: templateInput.group } })
+
+    const switched = await switchOrganization(cookie, secondTenant)
+    cookie = switched.cookie
+    const otherTenantList = await SELF.fetch('https://test.local/api/dashboard/addon-templates', { headers: { cookie } })
+    await expect(otherTenantList.json()).resolves.toEqual({ templates: [] })
+    const crossTenantDelete = await SELF.fetch(`https://test.local/api/dashboard/addon-templates/${createdBody.template.id}`, { method: 'DELETE', headers: { cookie } })
+    expect(crossTenantDelete.status).toBe(404)
+
+    cookie = (await switchOrganization(cookie, firstTenant)).cookie
+    const deleted = await SELF.fetch(`https://test.local/api/dashboard/addon-templates/${createdBody.template.id}`, { method: 'DELETE', headers: { cookie } })
+    expect(deleted.status).toBe(200)
+    await expect(deleted.json()).resolves.toEqual({ deleted: true })
+  })
+
+  it('rejects invalid and unauthorized add-on template changes', async () => {
+    const tenant = await createTenant('Template Guards', 'template-guards')
+    const staff = await createUser('dashboard-addon-template-staff@example.com')
+    const admin = await createUser('dashboard-addon-template-admin@example.com')
+    await addMembership(staff, tenant, 'staff')
+    await addMembership(admin, tenant, 'admin')
+    const staffCookie = await loginAndGetCookie('dashboard-addon-template-staff@example.com')
+    const adminCookie = await loginAndGetCookie('dashboard-addon-template-admin@example.com')
+    const validGroup = {
+      id: 'group', name: 'Rice', selectionMode: 'single', required: true, minSelections: 1, maxSelections: 1,
+      options: [{ id: 'large', name: 'Large rice', priceSen: 0, isAvailable: true }],
+    }
+
+    const forbidden = await SELF.fetch('https://test.local/api/dashboard/addon-templates', {
+      method: 'POST', headers: { cookie: staffCookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Rice', group: validGroup }),
+    })
+    expect(forbidden.status).toBe(403)
+
+    const invalidLimits = await SELF.fetch('https://test.local/api/dashboard/addon-templates', {
+      method: 'POST', headers: { cookie: adminCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Broken', group: { ...validGroup, minSelections: 2 } }),
+    })
+    expect(invalidLimits.status).toBe(400)
+
+    const duplicateOptions = await SELF.fetch('https://test.local/api/dashboard/addon-templates', {
+      method: 'POST', headers: { cookie: adminCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Duplicate', group: { ...validGroup, options: [...validGroup.options, { ...validGroup.options[0], name: 'Small rice' }] } }),
+    })
+    expect(duplicateOptions.status).toBe(400)
+  })
+
   it('calculates the dashboard day boundary in Malaysia time', () => {
     expect(getMalaysiaDayStart(new Date('2026-10-17T01:30:00.000Z')).toISOString()).toBe('2026-10-16T16:00:00.000Z')
     expect(getMalaysiaDayStart(new Date('2026-10-17T16:00:00.000Z')).toISOString()).toBe('2026-10-17T16:00:00.000Z')
@@ -567,6 +649,36 @@ describe('tenant dashboard', () => {
 
     const switchResponse = await switchOrganization(cookie, upm)
     expect(switchResponse.res.status).toBe(403)
+  })
+
+  it('rejects product add-on configurations with duplicate group IDs', async () => {
+    const tenant = await createTenant('Add-on Group Guards', 'dashboard-addon-group-guards')
+    const user = await createUser('dashboard-addon-group-guards@example.com')
+    await addMembership(user, tenant, 'admin')
+    const cookie = await loginAndGetCookie('dashboard-addon-group-guards@example.com')
+    const group = {
+      id: 'duplicate-group',
+      name: 'Toppings',
+      selectionMode: 'multiple',
+      required: false,
+      minSelections: 0,
+      maxSelections: 2,
+      options: [{ id: 'egg', name: 'Egg', priceSen: 150, isAvailable: true }],
+    }
+
+    const response = await SELF.fetch('https://test.local/api/dashboard/products', {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Invalid Add-on Product',
+        priceSen: 900,
+        categoryId: null,
+        addonConfig: { groups: [group, { ...group, name: 'Sauces' }] },
+      }),
+    })
+
+    expect(response.status).toBe(400)
+    await expect(response.json()).resolves.toEqual({ error: 'invalid_input' })
   })
 
   it('allows an admin to edit an existing menu product', async () => {

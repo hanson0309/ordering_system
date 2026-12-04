@@ -7,6 +7,7 @@ import { hashPassword } from '../auth/password'
 import { createDb } from '../db/client'
 import {
   accountTelegramSettings,
+  addonTemplates,
   auditLogs,
   branches,
   categories,
@@ -69,6 +70,32 @@ const pricingRuleSchema = z.object({
   sortOrder: z.number().int().min(0).max(10000).optional(),
 })
 const branchPricingRuleSchema = z.object({ pricingRuleId: z.string().min(1).nullable() })
+
+const addonOptionSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(120),
+  priceSen: z.number().int().min(0).max(100000000),
+  isAvailable: z.boolean(),
+  kitchenCategory: z.enum(addonKitchenCategories).nullable().optional(),
+})
+
+const addonGroupSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(120),
+  required: z.boolean(),
+  selectionMode: z.enum(['single', 'multiple', 'quantity']).optional(),
+  minSelections: z.number().int().min(0).max(100),
+  maxSelections: z.number().int().min(0).max(100),
+  options: z.array(addonOptionSchema).max(100),
+}).refine((group) => group.minSelections <= group.maxSelections
+  && (!group.required || group.maxSelections >= 1)
+  && (group.selectionMode !== 'single' || (group.maxSelections === 1 && group.minSelections <= 1))
+  && new Set(group.options.map((option) => option.id)).size === group.options.length)
+
+const addonTemplateSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  group: addonGroupSchema,
+})
 
 dashboardRoutes.get('/users', requirePlatformAdmin, async (c) => {
   const rows = await createDb(c.env)
@@ -939,6 +966,60 @@ dashboardRoutes.delete('/categories/:categoryId', requireRole('admin'), async (c
   return c.json({ deleted: true })
 })
 
+dashboardRoutes.get('/addon-templates', async (c) => {
+  const tenantId = c.get('tenant').tenantId
+  const templates = await createDb(c.env)
+    .select({
+      id: addonTemplates.id,
+      name: addonTemplates.name,
+      group: addonTemplates.group,
+      createdAt: addonTemplates.createdAt,
+      updatedAt: addonTemplates.updatedAt,
+    })
+    .from(addonTemplates)
+    .where(eq(addonTemplates.tenantId, tenantId))
+    .orderBy(asc(addonTemplates.name))
+  return c.json({ templates })
+})
+
+dashboardRoutes.post('/addon-templates', requireRole('admin'), async (c) => {
+  const parsed = addonTemplateSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
+  const tenantId = c.get('tenant').tenantId
+  const id = newId('addon_template')
+  const now = new Date()
+  const template = { id, tenantId, ...parsed.data, createdAt: now, updatedAt: now }
+  await createDb(c.env).insert(addonTemplates).values(template)
+  return c.json({ template: { id, ...parsed.data, createdAt: now, updatedAt: now } }, 201)
+})
+
+dashboardRoutes.patch('/addon-templates/:templateId', requireRole('admin'), async (c) => {
+  const parsed = addonTemplateSchema.partial().safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success || Object.keys(parsed.data).length === 0) return c.json({ error: 'invalid_input' }, 400)
+  const tenantId = c.get('tenant').tenantId
+  const templateId = c.req.param('templateId')
+  const updatedAt = new Date()
+  const db = createDb(c.env)
+  const result = await db.update(addonTemplates)
+    .set({ ...parsed.data, updatedAt })
+    .where(and(eq(addonTemplates.tenantId, tenantId), eq(addonTemplates.id, templateId)))
+  if (result.meta?.changes !== 1) return c.json({ error: 'not_found' }, 404)
+  const [template] = await db.select({
+    id: addonTemplates.id, name: addonTemplates.name, group: addonTemplates.group,
+    createdAt: addonTemplates.createdAt, updatedAt: addonTemplates.updatedAt,
+  }).from(addonTemplates).where(and(eq(addonTemplates.tenantId, tenantId), eq(addonTemplates.id, templateId))).limit(1)
+  return c.json({ template })
+})
+
+dashboardRoutes.delete('/addon-templates/:templateId', requireRole('admin'), async (c) => {
+  const tenantId = c.get('tenant').tenantId
+  const templateId = c.req.param('templateId')
+  const result = await createDb(c.env).delete(addonTemplates)
+    .where(and(eq(addonTemplates.tenantId, tenantId), eq(addonTemplates.id, templateId)))
+  if (result.meta?.changes !== 1) return c.json({ error: 'not_found' }, 404)
+  return c.json({ deleted: true })
+})
+
 dashboardRoutes.get('/products', async (c) => {
   const tenantId = c.get('tenant').tenantId
   const branch = await resolveBranch(c)
@@ -996,23 +1077,8 @@ const productSchema = z.object({
   weeklyCutoffTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   rulePrices: z.array(z.object({ pricingRuleId: z.string().min(1), priceSen: z.number().int().min(0).max(100000000) })).optional(),
   addonConfig: z.object({
-    groups: z.array(z.object({
-      id: z.string().trim().min(1).max(80),
-      name: z.string().trim().min(1).max(120),
-      required: z.boolean(),
-      selectionMode: z.enum(['single', 'multiple', 'quantity']).optional(),
-      minSelections: z.number().int().min(0).max(100),
-      maxSelections: z.number().int().min(0).max(100),
-      options: z.array(z.object({
-        id: z.string().trim().min(1).max(80),
-        name: z.string().trim().min(1).max(120),
-        priceSen: z.number().int().min(0).max(100000000),
-        isAvailable: z.boolean(),
-        kitchenCategory: z.enum(addonKitchenCategories).nullable().optional(),
-      })).max(100),
-    }).refine((group) => group.minSelections <= group.maxSelections
-      && (!group.required || group.maxSelections >= 1)
-      && (group.selectionMode !== 'single' || (group.maxSelections === 1 && group.minSelections <= 1)))).max(30),
+    groups: z.array(addonGroupSchema).max(30)
+      .refine((groups) => new Set(groups.map((group) => group.id)).size === groups.length),
   }).nullable().optional(),
 })
 
