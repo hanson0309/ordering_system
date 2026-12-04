@@ -1,4 +1,11 @@
+import type { AddonSelectionMode } from '../../../../shared/addons'
+import type { AddonKitchenCategory } from '../../../../shared/kitchen'
+
 export interface StoreInfo {
+  location: { name: string; slug: string } | null
+  region: string | null
+  malaysiaDate: string
+  deliveryPeriod: 'lunch' | 'dinner' | null
   name: string
   slug: string
   businessInfo: {
@@ -32,6 +39,7 @@ export interface Product {
 }
 
 export interface AddonOption {
+  kitchenCategory?: AddonKitchenCategory | null
   id: string
   name: string
   priceSen: number
@@ -39,6 +47,7 @@ export interface AddonOption {
 }
 
 export interface AddonGroup {
+  selectionMode?: AddonSelectionMode
   id: string
   name: string
   required: boolean
@@ -54,12 +63,29 @@ export interface ProductAddonConfig {
 export type AddonSelection = Record<string, Record<string, number>>
 
 export interface CreateOrderResponse {
+  summary: {
+    location: string
+    region: string | null
+    customer: { name: string; phone: string } | null
+    remark: string | null
+    items: OrderSummaryItem[]
+  }
   orderId: string
   orderNumber: string
   totalSen: number
   deliveryFeeSen: number
   pricingRuleName: string | null
   status: string
+}
+
+export interface OrderSummaryItem {
+  name: string
+  quantity: number
+  basePriceSen: number
+  unitPriceSen: number
+  serviceDate: string | null
+  servicePeriod: 'lunch' | 'dinner' | null
+  addons: { groupName: string; name: string; quantity: number; unitPriceSen: number }[]
 }
 
 export interface Organization {

@@ -1,74 +1,115 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { useCart } from '../cart/CartContext'
-import type { CartLine } from '../cart/CartContext'
-import { cartLineKey } from '../cart/CartContext'
-import { ApiError, formatSen, submitOrder } from '../lib/api'
+import { useCart, cartLineKey, type CartLine } from '../cart/CartContext'
+import { ApiError, formatSen, submitOrder, type AddonSelection, type OrderSummaryItem } from '../lib/api'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { getPublicStorePath, getStoreUrlBase } from '../lib/storePath'
-import { addonSelectionTotal, getSelectedAddonCounts } from '../lib/addons'
-function newIdempotencyKey(): string { return crypto.randomUUID() }
-
-type CartOrderDetailsProps = Pick<ReturnType<typeof useCart>, 'lines' | 'setQuantity' | 'removeItem' | 'subtotalSen' | 'deliveryFeeSen' | 'pricingRuleName' | 'totalSen'> & {
-  t: ReturnType<typeof useLanguage>['t']
-}
-
-function CartOrderDetails({ lines, setQuantity, removeItem, subtotalSen, deliveryFeeSen, pricingRuleName, totalSen, t }: CartOrderDetailsProps) {
-  return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-    <div className="border-b border-slate-100 px-5 py-4"><h2 className="font-semibold">{t("Order details")}</h2></div>
-    <div className="divide-y divide-slate-100">{lines.map((line: CartLine) => {
-      const unitTotal = line.product.priceSen + addonSelectionTotal(line.product.addonConfig, line.options ?? {})
-      const addonCounts = getSelectedAddonCounts(line.product.addonConfig, line.options ?? {}, line.quantity)
-      return <div key={cartLineKey(line.product, line.options)} className="flex items-center justify-between gap-4 px-5 py-4">
-        <div className="min-w-0"><p className="truncate font-medium">{line.product.name}</p>
-          {line.product.serviceDate && line.product.servicePeriod && <p className="mt-1 text-xs text-amber-700">{line.product.serviceDate} · {t(line.product.servicePeriod === "lunch" ? "Lunch" : "Dinner")}</p>}
-          {addonCounts.map((addon) => <p key={addon.groupName + addon.optionName} className="mt-1 text-xs text-slate-500">{addon.groupName}: {addon.optionName} ×{addon.quantity}</p>)}
-          <p className="mt-1 text-sm text-slate-500">{formatSen(unitTotal)} {t("per item")} · {line.quantity} ×</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2"><button type="button" aria-label={t("Decrease {name}", { name: line.product.name })} onClick={() => setQuantity(line.product, line.options ?? {}, line.quantity - 1)} className="h-8 w-8 rounded-lg border border-slate-300 text-lg leading-none hover:bg-slate-50">−</button><span className="w-6 text-center text-sm font-semibold">{line.quantity}</span><button type="button" aria-label={t("Increase {name}", { name: line.product.name })} onClick={() => setQuantity(line.product, line.options ?? {}, Math.min(100, line.quantity + 1))} className="h-8 w-8 rounded-lg border border-slate-300 text-lg leading-none hover:bg-slate-50">+</button><button type="button" onClick={() => removeItem(line.product, line.options ?? {})} className="ml-2 text-xs font-medium text-slate-400 hover:text-red-600">{t("Remove")}</button></div>
-      </div>
-    })}</div>
-    <div className="space-y-2 border-t border-slate-100 px-5 py-4"><div className="flex items-center justify-between text-sm"><span>{t("Items subtotal")}</span><span>{formatSen(subtotalSen)}</span></div>{deliveryFeeSen > 0 && <div className="flex items-center justify-between text-sm text-slate-600"><span>{t("Delivery fee")} · {pricingRuleName}</span><span>{formatSen(deliveryFeeSen)}</span></div>}<div className="flex items-center justify-between pt-1 text-lg font-semibold"><span>{t("Total")}</span><span>{formatSen(totalSen)}</span></div></div>
-  </section>
-}
-
+import { addonSelectionTotal } from '../lib/addons'
+import { normalizePhone } from '../../../../shared/contact'
+import { readContact, saveContact, saveConfirmation } from '../lib/orderStorage'
+import { useStore } from '../lib/StoreContext'
+import AddonPicker from '../components/AddonPicker'
+import OrderContext from '../components/OrderContext'
+import OrderSummary from '../components/OrderSummary'
 
 export default function CartPage() {
   const { slug, regionSlug, locationSlug } = useParams<{ slug: string; regionSlug?: string; locationSlug?: string }>()
-  const storePath = getPublicStorePath(slug, regionSlug, locationSlug)
-  const storeUrlBase = getStoreUrlBase(slug, regionSlug, locationSlug)
+  const path = getPublicStorePath(slug, regionSlug, locationSlug)
+  const base = getStoreUrlBase(slug, regionSlug, locationSlug)
   const navigate = useNavigate()
-  const { lines, setQuantity, removeItem, totalSen, subtotalSen, deliveryFeeSen, pricingRuleName, clear } = useCart()
+  const { lines, addItem, editPortion, setQuantity, removeItem, totalSen, deliveryFeeSen, clear } = useCart()
+  const { store, status } = useStore()
   const { t } = useLanguage()
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
+  const [savedContact] = useState(() => readContact(slug ?? ''))
+  const [name, setName] = useState(savedContact?.name ?? '')
+  const [phone, setPhone] = useState(savedContact?.phone ?? '')
+  const [remember, setRemember] = useState(!!savedContact)
   const [remark, setRemark] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [idempotencyKey] = useState(newIdempotencyKey)
-  const storeSlug = storePath
-
+  const [idempotencyKey] = useState(() => crypto.randomUUID())
+  const [configuring, setConfiguring] = useState<{ line: CartLine; editing: boolean } | null>(null)
+  const phoneValid = normalizePhone(phone)
+  const summaryItems: OrderSummaryItem[] = lines.map((line) => ({
+    name: line.product.name, quantity: line.quantity,
+    basePriceSen: line.product.priceSen,
+    unitPriceSen: line.product.priceSen + addonSelectionTotal(line.product.addonConfig, line.options),
+    serviceDate: line.product.serviceDate ?? line.serviceDate ?? null,
+    servicePeriod: line.product.servicePeriod ?? line.servicePeriod ?? null,
+    addons: (line.product.addonConfig?.groups ?? []).flatMap((group) => group.options.flatMap((option) => {
+      const quantity = line.options[group.id]?.[option.id] ?? 0
+      return quantity ? [{ groupName: group.name, name: option.name, quantity, unitPriceSen: option.priceSen }] : []
+    })),
+  }))
+  function addSame(line: CartLine) {
+    try { addItem(line.product, line.options, 1, { serviceDate: line.serviceDate ?? null, servicePeriod: line.servicePeriod ?? null }); setError(null) }
+    catch { setError(t('The cart limit has been reached. Reduce the quantity or remove an item.')) }
+  }
+  function confirmChoices(selection: AddonSelection) {
+    if (!configuring) return
+    if (configuring.editing) editPortion(cartLineKey(configuring.line.product, configuring.line.options, configuring.line), selection)
+    else addItem(configuring.line.product, selection, 1, { serviceDate: configuring.line.serviceDate ?? null, servicePeriod: configuring.line.servicePeriod ?? null })
+    setConfiguring(null); setError(null)
+  }
   async function handleCheckout() {
-    if (lines.length === 0 || !name.trim() || !phone.trim()) return
+    if (submitting || !lines.length || !store || !name.trim() || !phoneValid) return
     setSubmitting(true); setError(null)
     try {
-      const order = await submitOrder(storeSlug, { idempotencyKey, customer: { name: name.trim(), phone: phone.trim() }, remark: remark.trim() || undefined, items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity, serviceDate: line.product.serviceDate ?? undefined, options: line.options })) })
-      clear(); navigate(`${storeUrlBase}/order/${order.orderId}`, { state: order })
-    } catch (err) {
-      setError(err instanceof ApiError && err.code === 'invalid_order' ? t('A meal in your cart has closed or is no longer available. Please return to the menu.') : err instanceof ApiError && err.code === 'invalid_input' ? t('Please check your name and phone number.') : t('Order submission failed. Please try again later.'))
+      const contact = { name: name.trim(), phone: phoneValid }
+      const order = await submitOrder(path, { idempotencyKey, customer: contact, remark: remark.trim() || undefined,
+        items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity, serviceDate: line.product.serviceDate ?? undefined, options: line.options })) })
+      saveContact(slug ?? '', remember ? contact : null)
+      saveConfirmation(path, order)
+      clear()
+      navigate(base + '/order/' + order.orderId, { state: order })
+    } catch (reason) {
+      setError(reason instanceof ApiError && reason.code === 'invalid_order' ? t('A meal or choice in your cart has changed or closed. Please return to the menu.')
+        : reason instanceof ApiError && reason.code === 'invalid_input' ? t('Please check your name and phone number.') : t('Order submission failed. Please try again later.'))
     } finally { setSubmitting(false) }
   }
-
   return <div className="min-h-screen bg-[#f6f7f4] text-slate-950">
-    <header className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-4 sm:px-6"><div className="flex items-center gap-4"><Link to={storeUrlBase} className="text-sm font-medium text-slate-500 hover:text-slate-950">← {t('Back to menu')}</Link><h1 className="text-xl font-semibold">{t('Confirm order')}</h1></div><LanguageToggle /></div></header>
-    <main className="mx-auto max-w-3xl space-y-5 px-4 py-6 sm:px-6 sm:py-10">
-      {lines.length > 0 && <CartOrderDetails lines={lines} setQuantity={setQuantity} removeItem={removeItem} subtotalSen={subtotalSen} deliveryFeeSen={deliveryFeeSen} pricingRuleName={pricingRuleName} totalSen={totalSen} t={t} />}
-      {lines.length === 0 ? <section className="rounded-2xl border border-slate-200 bg-white px-5 py-16 text-center"><p className="font-medium">{t('Your cart is empty')}</p><Link to={storeUrlBase} className="mt-4 inline-flex rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white">{t('Choose products')}</Link></section> : <>
-
-        <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">{t('Contact details')}</h2><p className="mt-1 text-sm text-slate-500">{t('The store will contact you by phone to confirm your order.')}</p><div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="text-sm font-medium">{t('Name')}<input required value={name} onChange={(event) => setName(event.target.value)} maxLength={120} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100" placeholder={t('What should we call you?')} /></label><label className="text-sm font-medium">{t('Phone number')}<input required value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={20} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100" placeholder={t('e.g. 0123456789')} /></label></div><label className="mt-4 block text-sm font-medium">{t('Order remark')}<textarea value={remark} onChange={(event) => setRemark(event.target.value)} maxLength={500} rows={3} className="mt-2 w-full resize-y rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100" placeholder={t('Remark placeholder')} /></label></section>
-        {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-        <button type="button" onClick={() => void handleCheckout()} disabled={submitting || !name.trim() || !phone.trim()} className="w-full rounded-xl bg-slate-950 px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">{submitting ? t('Submitting...') : `${t('Submit order')} · ${formatSen(totalSen)}`}</button>
+    <header className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6"><div><Link to={base} className="text-sm text-slate-600">{t('Back to menu')}</Link><h1 className="mt-1 text-xl font-semibold">{t('Confirm order')}</h1></div><LanguageToggle /></div></header>
+    <main className="mx-auto max-w-3xl space-y-5 px-4 py-6 sm:px-6">
+      {store && <OrderContext location={store.location?.name ?? store.name} region={store.region} slots={summaryItems.length ? summaryItems : [{ serviceDate: store.malaysiaDate, servicePeriod: store.deliveryPeriod }]} />}
+      {status === 'loading' && <p role="status" className="text-sm text-slate-600">{t('Loading delivery details...')}</p>}
+      {(status === 'error' || status === 'not-found') && <p role="alert" className="text-sm text-red-700">{t('Delivery details could not be loaded. Please return to the menu and try again.')}</p>}
+      {!lines.length ? <section className="rounded-xl bg-white px-5 py-12 text-center"><p>{t('Your cart is empty')}</p><Link to={base} className="mt-4 inline-flex min-h-11 items-center rounded-xl bg-slate-950 px-5 text-sm font-semibold text-white">{t('Choose products')}</Link></section> : <>
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <h2 className="border-b border-slate-100 px-5 py-4 font-semibold">{t('Portions and requirements')}</h2>
+          <div className="divide-y divide-slate-200">{lines.map((line) => <article key={cartLineKey(line.product, line.options, line)} className="p-5">
+            <div className="flex items-start justify-between gap-3"><h3 className="min-w-0 break-words font-semibold">{line.product.name}</h3><span className="shrink-0 rounded bg-amber-50 px-2 py-1 text-sm font-semibold">{line.quantity === 1 ? t('1 portion') : t('{count} portions', { count: line.quantity })}</span></div>
+            <p className="mt-2 text-sm text-slate-600">{t('Each portion')}: {(line.product.addonConfig?.groups ?? []).flatMap((group) => group.options.filter((option) => (line.options[group.id]?.[option.id] ?? 0) > 0).map((option) => option.name + ((line.options[group.id]?.[option.id] ?? 0) > 1 ? ' ×' + line.options[group.id][option.id] : ''))).join(' / ') || t('Standard preparation')}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" disabled={submitting || line.quantity >= 100} onClick={() => addSame(line)} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm disabled:opacity-40">{t('Same choices, one more')}</button>
+              {!!line.product.addonConfig?.groups.length && <>
+                <button type="button" disabled={submitting} onClick={() => setConfiguring({ line, editing: false })} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm disabled:opacity-40">{t('Add with different choices')}</button>
+                <button type="button" disabled={submitting} onClick={() => setConfiguring({ line, editing: true })} className="min-h-11 rounded-lg px-3 text-sm font-medium text-amber-800 underline underline-offset-4 disabled:opacity-40">{t('Edit one portion')}</button>
+              </>}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-x-4">
+              <button type="button" disabled={submitting} onClick={() => setQuantity(line.product, line.options, line.quantity - 1, { serviceDate: line.serviceDate ?? null, servicePeriod: line.servicePeriod ?? null })} className="min-h-11 text-sm text-slate-600">{t('Remove one portion')}</button>
+              {line.quantity > 1 && <button type="button" disabled={submitting} onClick={() => removeItem(line.product, line.options, { serviceDate: line.serviceDate ?? null, servicePeriod: line.servicePeriod ?? null })} className="min-h-11 text-sm text-red-700">{t('Remove all these portions')}</button>}
+            </div>
+          </article>)}</div>
+        </section>
+        <section className="rounded-xl border border-slate-200 bg-white p-5"><OrderSummary items={summaryItems} deliveryFeeSen={deliveryFeeSen} totalSen={totalSen} /></section>
+        <form onSubmit={(event) => { event.preventDefault(); void handleCheckout() }} className="space-y-5">
+          <fieldset disabled={submitting} className="rounded-xl border border-slate-200 bg-white p-5">
+            <h2 className="font-semibold">{t('Contact details')}</h2>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <label className="text-sm font-medium">{t('Name')}<input required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} maxLength={120} className="mt-2 min-h-11 w-full rounded-lg border border-slate-300 px-3 font-normal" /></label>
+              <label className="text-sm font-medium">{t('Phone number')}<input required type="tel" autoComplete="tel" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={40} aria-invalid={!!phone && !phoneValid} aria-describedby="phone-hint" placeholder={t('e.g. 0123456789')} className="mt-2 min-h-11 w-full rounded-lg border border-slate-300 px-3 font-normal" /></label>
+            </div>
+            <p id="phone-hint" className={phone && !phoneValid ? 'mt-2 text-sm text-red-700' : 'mt-2 text-xs text-slate-500'}>{t('Use 7–15 digits, with an optional country code. Spaces and hyphens are accepted.')}</p>
+            <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 text-sm"><input type="checkbox" checked={remember} onChange={(event) => { setRemember(event.target.checked); if (!event.target.checked) saveContact(slug ?? '', null) }} className="h-5 w-5 accent-slate-950" />{t('Remember my name and phone on this device')}</label>
+            <label className="mt-4 block text-sm font-medium">{t('Order remark')}<textarea value={remark} onChange={(event) => setRemark(event.target.value)} maxLength={500} rows={2} placeholder={t('Delivery instructions or other notes')} className="mt-2 block w-full rounded-lg border border-slate-300 px-3 py-2 font-normal" /></label>
+          </fieldset>
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          <p className="text-sm text-slate-600">{t('Check the date, delivery location and each portion before submitting.')}</p>
+          <button type="submit" disabled={submitting || !store || !name.trim() || !phoneValid} className="min-h-12 w-full rounded-xl bg-slate-950 px-4 py-3.5 text-sm font-semibold text-white disabled:opacity-40">{submitting ? t('Submitting...') : t('Submit order') + ' · ' + formatSen(totalSen)}</button>
+        </form>
       </>}
     </main>
+    {configuring && <AddonPicker product={configuring.line.product} initialSelection={configuring.editing ? configuring.line.options : {}} editing={configuring.editing} onCancel={() => setConfiguring(null)} onConfirm={confirmChoices} />}
   </div>
 }

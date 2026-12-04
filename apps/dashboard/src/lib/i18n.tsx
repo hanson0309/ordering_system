@@ -4,6 +4,11 @@ export type Language = 'zh' | 'en'
 
 const translations: Record<Language, Record<string, string>> = {
   zh: {
+    'Choice style': '选择方式',
+    'Single choice — rice size': '单选，例如饭量',
+    'Checkboxes — preferences': '勾选，例如忌口',
+    'Quantities — extra toppings': '数量，例如加肉加菜',
+    'Choices apply to each portion. Use separate groups for rice, preferences and paid extras.': '选项按每份餐点计算。请将饭量、忌口和付费加料分组设置。',
     'Region': '区域', 'Store': '店铺', 'Unassigned': '未分配', 'General': '通用', 'Name update failed.': '名称更新失败。', 'QR code': '二维码', 'Generating QR code...': '正在生成二维码…', 'Could not generate QR code.': '无法生成二维码。', 'QR code for {name}': '{name} 的二维码', 'Download QR': '下载二维码', 'Close': '关闭',
     'Regions and stores': '区域和店铺', 'Region name': '区域名称', 'region-link': '区域链接', 'Add region': '新增区域', 'No stores in this region yet.': '这个区域还没有店铺。', 'store-link': '店铺链接', 'Add store': '新增店铺', 'Store link is already in use.': '这个店铺链接已经被使用。', 'Store creation failed.': '店铺创建失败。', 'Delete store': '删除店铺', 'Delete store "{name}"? This removes its menu and cannot be undone.': '确定删除店铺“{name}”吗？该店铺菜单会一并删除，且无法恢复。', 'This store cannot be deleted because it already has orders.': '这个店铺已有订单，不能删除。', 'Store deletion failed.': '店铺删除失败。',
     'Delete category "{name}"? Its products will be kept as uncategorized.': '确定删除分类“{name}”吗？其中商品会保留并变为未分类。', 'Category deletion failed.': '分类删除失败。',

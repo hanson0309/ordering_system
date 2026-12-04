@@ -1,4 +1,5 @@
 import type { ProductKitchenCategory, AddonKitchenCategory, KitchenFilters, KitchenReport } from '../../../../shared/kitchen'
+import type { AddonSelectionMode } from '../../../../shared/addons'
 
 export interface StoreInfo {
   name: string
@@ -99,6 +100,7 @@ export interface DashboardAddonOption {
 }
 
 export interface DashboardAddonGroup {
+  selectionMode?: AddonSelectionMode
   id: string
   name: string
   required: boolean

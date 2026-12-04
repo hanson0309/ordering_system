@@ -1000,6 +1000,7 @@ const productSchema = z.object({
       id: z.string().trim().min(1).max(80),
       name: z.string().trim().min(1).max(120),
       required: z.boolean(),
+      selectionMode: z.enum(['single', 'multiple', 'quantity']).optional(),
       minSelections: z.number().int().min(0).max(100),
       maxSelections: z.number().int().min(0).max(100),
       options: z.array(z.object({
@@ -1009,7 +1010,9 @@ const productSchema = z.object({
         isAvailable: z.boolean(),
         kitchenCategory: z.enum(addonKitchenCategories).nullable().optional(),
       })).max(100),
-    }).refine((group) => group.minSelections <= group.maxSelections)).max(30),
+    }).refine((group) => group.minSelections <= group.maxSelections
+      && (!group.required || group.maxSelections >= 1)
+      && (group.selectionMode !== 'single' || (group.maxSelections === 1 && group.minSelections <= 1)))).max(30),
   }).nullable().optional(),
 })
 

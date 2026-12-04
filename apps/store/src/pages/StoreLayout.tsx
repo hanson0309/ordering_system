@@ -1,6 +1,7 @@
 import { Outlet, useParams } from 'react-router-dom'
 import { CartProvider } from '../cart/CartContext'
 import { getPublicStorePath } from '../lib/storePath'
+import { StoreProvider } from '../lib/StoreContext'
 
 /** Scopes the cart to the tenant and location so identical location slugs never mix carts. */
 export default function StoreLayout() {
@@ -9,7 +10,7 @@ export default function StoreLayout() {
 
   return (
     <CartProvider key={storeKey} slug={storeKey}>
-      <Outlet />
+      <StoreProvider path={storeKey}><Outlet /></StoreProvider>
     </CartProvider>
   )
 }

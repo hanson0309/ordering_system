@@ -2,13 +2,14 @@ import { Hono } from 'hono'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { createDb } from '../db/client'
-import { branches, categories, orders, products, pricingRules, tenantSettings } from '../db/schema'
+import { branches, categories, customers, orderItems, orders, products, pricingRules, regions, tenantSettings } from '../db/schema'
 import { scoped } from '../repositories/scoped'
 import { resolvePublicTenant } from '../auth/middleware'
 import { createOrder, OrderValidationError } from '../services/orders'
 import { expandWeeklyProduct, getBranchPricingRule, getMalaysiaDate, isScheduledMeal, isWeeklyMeal, resolveEffectiveProductPrices } from '../services/scheduled-meals'
 import type { Env, AppVariables } from '../types'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
+import { normalizePhone } from '../../../../shared/contact'
 
 export const publicRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 
@@ -31,11 +32,16 @@ publicRoutes.get('/', async (c) => {
   const [defaultBranch] = !qrBranch?.paymentQrKey && branch ? await db.select({ id: branches.id, paymentQrKey: branches.paymentQrKey }).from(branches).where(and(eq(branches.regionId, branch.regionId), eq(branches.isDefault, true))).limit(1) : []
   const paymentQrBranchId = qrBranch?.paymentQrKey ? branch?.id : defaultBranch?.paymentQrKey ? defaultBranch.id : null
   const paymentQrKey = qrBranch?.paymentQrKey ?? defaultBranch?.paymentQrKey ?? null
+  const [region] = branch ? await db.select({ name: regions.name }).from(regions)
+    .where(and(eq(regions.id, branch.regionId), eq(regions.tenantId, tenant.id))).limit(1) : []
 
   return c.json({
     name: tenant.name,
     slug: tenant.slug,
     location: branch ? { slug: branch.slug, name: branch.name } : null,
+    region: region?.name ?? null,
+    deliveryPeriod: branch?.deliveryPeriod ?? null,
+    malaysiaDate: getMalaysiaDate(new Date()),
     pricingRuleName: branchPricingRule?.name ?? null,
     deliveryFeeSen: branchPricingRule?.deliveryFeeSen ?? 0,
     businessInfo: settings?.businessInfo ?? null,
@@ -129,8 +135,8 @@ const createOrderSchema = z.object({
   idempotencyKey: z.string().min(1).max(100),
   remark: z.string().trim().max(500).optional().default(''),
   customer: z.object({
-    name: z.string().min(1).max(120),
-    phone: z.string().min(7).max(20),
+    name: z.string().trim().min(1).max(120),
+    phone: z.string().max(40).transform(normalizePhone).pipe(z.string()),
   }),
   items: z
     .array(
@@ -160,6 +166,12 @@ publicRoutes.post('/orders', async (c) => {
     if (!order) {
       return c.json({ error: 'order_failed' }, 500)
     }
+    // Read saved line snapshots even on idempotent retries; today's catalog is not the receipt.
+    const [savedItems, savedCustomers, savedRegions] = await Promise.all([
+      db.select().from(orderItems).where(scoped(orderItems, tenant.id, eq(orderItems.orderId, order.id))).orderBy(asc(orderItems.id)),
+      db.select({ name: customers.name, phone: customers.phone }).from(customers).where(scoped(customers, tenant.id, eq(customers.id, order.customerId))).limit(1),
+      branch ? db.select({ name: regions.name }).from(regions).where(and(eq(regions.id, branch.regionId), eq(regions.tenantId, tenant.id))).limit(1) : Promise.resolve([]),
+    ])
     return c.json(
       {
         orderId: order.id,
@@ -168,6 +180,25 @@ publicRoutes.post('/orders', async (c) => {
         deliveryFeeSen: order.deliveryFeeSenSnapshot,
         pricingRuleName: order.pricingRuleNameSnapshot,
         status: order.status,
+        summary: {
+          location: branch?.name ?? tenant.name,
+          region: savedRegions[0]?.name ?? null,
+          customer: savedCustomers[0] ?? null,
+          remark: order.remark,
+          items: savedItems.map((item) => {
+            const addons = (item.optionsSnapshot ?? []).flatMap((group) => group.options.map((option) => ({
+              groupName: group.groupName, name: option.optionName, quantity: option.quantity, unitPriceSen: option.unitPriceSen,
+            })))
+            return {
+              name: item.productNameSnapshot, quantity: item.quantity,
+              unitPriceSen: item.unitPriceSenSnapshot,
+              basePriceSen: item.unitPriceSenSnapshot - addons.reduce((sum, option) => sum + option.quantity * option.unitPriceSen, 0),
+              serviceDate: item.serviceDateSnapshot ?? item.preparationDateSnapshot ?? getMalaysiaDate(order.createdAt),
+              servicePeriod: item.servicePeriodSnapshot ?? item.preparationPeriodSnapshot,
+              addons,
+            }
+          }),
+        },
       },
       201,
     )

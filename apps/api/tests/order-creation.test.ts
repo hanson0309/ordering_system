@@ -5,6 +5,30 @@ import { scoped } from '../src/repositories/scoped'
 import { db, createTenant, createProduct, postPublicOrder } from './helpers'
 
 describe('public order creation', () => {
+  it('returns saved confirmation details on retry even after catalog prices change', async () => {
+    const tenant = await createTenant('Summary Store', 'order-summary-retry')
+    const productId = await createProduct(tenant, { name: 'Lunch box', priceSen: 850 })
+    const payload = { idempotencyKey: 'summary-retry', customer: { name: 'LXM', phone: '+60 (12) 345-6789' }, items: [{ productId, quantity: 2 }] }
+    const first = await postPublicOrder('order-summary-retry', payload)
+    expect(first.status).toBe(201)
+    const body = await first.json<any>()
+    expect(body.summary).toMatchObject({ customer: { name: 'LXM', phone: '+60123456789' }, items: [{ name: 'Lunch box', quantity: 2, basePriceSen: 850, unitPriceSen: 850 }] })
+    expect(body.summary.items[0].serviceDate).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    await db().update(products).set({ name: 'New name', priceSen: 1500 }).where(eq(products.id, productId))
+    const second = await postPublicOrder('order-summary-retry', payload)
+    const retried = await second.json<any>()
+    expect(retried.totalSen).toBe(1700)
+    expect(retried.summary.items).toEqual(body.summary.items)
+  })
+
+  it('rejects alphabetic phone numbers and blank customer names', async () => {
+    const tenant = await createTenant('Contacts', 'order-invalid-contact')
+    const productId = await createProduct(tenant)
+    for (const customer of [{ name: 'A', phone: 'abcdefg123' }, { name: '   ', phone: '0123456789' }]) {
+      expect((await postPublicOrder('order-invalid-contact', { idempotencyKey: 'invalid-contact', customer, items: [{ productId, quantity: 1 }] })).status).toBe(400)
+    }
+  })
+
   it('computes totalSen from server-side product prices, ignoring any client-submitted price', async () => {
     const tenant = await createTenant('NE', 'order-test-1')
     const productId = await createProduct(tenant, { name: 'Widget', priceSen: 1500 })

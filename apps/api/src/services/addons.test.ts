@@ -26,6 +26,18 @@ const config: ProductAddonConfig = {
 }
 
 describe('addon selection validation', () => {
+  it('rejects repeated checkbox options and multiple single choices even if count limits allow them', () => {
+    for (const selectionMode of ['single', 'multiple'] as const) {
+      const typed = { groups: [{ ...config.groups[0], selectionMode }] }
+      expect(() => validateAddonSelection(typed, { toppings: { egg: 2 } })).toThrow('invalid_addon_selection')
+      if (selectionMode === 'single') {
+        expect(() => validateAddonSelection(typed, { toppings: { egg: 1, noodle: 1 } })).toThrow('invalid_addon_selection')
+      } else {
+        expect(validateAddonSelection(typed, { toppings: { egg: 1, noodle: 1 } }).totalSen).toBe(350)
+      }
+    }
+  })
+
   it('allows repeated quantities and calculates the per-item add-on total', () => {
     const result = validateAddonSelection(config, {
       toppings: { egg: 2, noodle: 1 },
