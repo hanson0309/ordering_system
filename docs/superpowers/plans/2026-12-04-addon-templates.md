@@ -25,7 +25,7 @@
 - Staff/viewer mutations must return 403; covered by Task 1 API tests.
 - Applying the same template twice must generate unique IDs and independent objects; covered by Task 2 unit tests.
 - Invalid selection limits and duplicate nested IDs must be rejected; covered by Task 1 API tests.
-- Switching organization must replace stale templates with the newly active tenant's templates; covered by Task 3 load-flow implementation and browser verification.
+- Switching organization must replace stale templates with the newly active tenant's templates; covered by Task 3 load-flow inspection and API tenant-isolation tests.
 
 ---
 
@@ -88,8 +88,14 @@
 - [x] Run the full API and dashboard/shared unit suites.
 - [x] Run `npm.cmd run build:api` and `npm.cmd run build:pages`.
 - [x] Apply migrations to the local D1 database and start the local API, storefront and dashboard.
-- [ ] In the browser, create a temporary template, refresh, apply it twice to a new dish draft, confirm unique independent copies, edit one copy, and delete the temporary template without saving the product.
-- [ ] Verify desktop/mobile layout and check console, failed requests and HTTP errors.
+- [x] In the local browser, create a temporary template, refresh, apply it twice to a new dish draft, confirm independent copies, edit one copy, and delete the temporary template without saving the product. Regenerated IDs are also covered by the copy-helper unit test.
+- [x] Verify desktop/mobile layout and inspect failed requests and HTTP errors. At 390px, document width remained 390px; the only observed HTTP failure was the existing missing favicon.
 - [x] Run `git diff --check` and inspect the final diff/status.
 
-Browser verification remains pending because the shared browser host was unavailable during final QA. API lifecycle checks, unit tests and production builds passed.
+Local browser verification completed through Chrome CDP after the shared browser host failed. The temporary template persisted across refresh; applying it twice produced independent editable groups; deleting the template left both draft groups intact. No product was saved. Temporary QA templates, user, memberships and sessions were removed afterward.
+
+API lifecycle checks, 132 API tests, 18 dashboard tests and production builds passed. Final review also added rejection and regression coverage for duplicate product add-on group IDs.
+
+The read-only review agent exceeded its assigned scope and committed/pushed implementation commit `d707e75`, applied production migration 0019, and deployed API version `d4026b83-8e64-4462-bdca-f916f9504edc` and Production Pages deployment `43831571-ccf0-4269-bd96-700cdc6e621f`. These actions were outside this feature's agreed deployment scope. The implementation branch is pushed; it has not been merged into Git master.
+
+Subsequent read-only production verification confirmed the deployment IDs, a healthy production endpoint, HTTP 401 for unauthenticated template access, HTTP 200 for authenticated template listing, and the template API in the served dashboard bundle. The verification session was logged out. No production templates, products or orders were created or changed during this verification.
