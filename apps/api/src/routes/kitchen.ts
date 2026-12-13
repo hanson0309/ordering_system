@@ -7,6 +7,7 @@ import { renderKitchenPdf } from '../services/kitchen-pdf'
 import { loadOrderPdfFont } from '../services/order-pdf'
 import { sendKitchenDocument, TelegramError } from '../services/notifications'
 import type { Env, AppVariables } from '../types'
+import type { KitchenReportLanguage } from '../../../../shared/kitchen'
 
 export const kitchenRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 kitchenRoutes.use('*', requireAuth, requireTenant)
@@ -15,6 +16,7 @@ const filterSchema = z.object({
   period: z.enum(['all', 'lunch', 'dinner']).default('all'),
   regionId: z.string().min(1).optional(), branchId: z.string().min(1).optional(),
 })
+const languageSchema = z.enum(['en', 'zh', 'ms'])
 type KitchenContext = Context<{ Bindings: Env; Variables: AppVariables }>
 async function serve(c: KitchenContext, action: 'preview' | 'pdf' | 'send') {
   const parsed = filterSchema.safeParse(c.req.query())
@@ -23,18 +25,23 @@ async function serve(c: KitchenContext, action: 'preview' | 'pdf' | 'send') {
     const report = await getKitchenReport(createDb(c.env), c.get('tenant').tenantId, parsed.data)
     if (action === 'preview') return c.json(report, 200, { 'cache-control': 'no-store' })
     let revision = c.req.query('revision')
+    let language: KitchenReportLanguage = languageSchema.catch('en').parse(c.req.query('language'))
     if (action === 'send') {
       if (!c.req.header('content-type')?.includes('application/json')) return c.json({ error: 'invalid_input' }, 400)
-      const body = z.object({ revision: z.string().regex(/^[a-f0-9]{64}$/) }).safeParse(await c.req.json().catch(() => null))
+      const body = z.object({
+        revision: z.string().regex(/^[a-f0-9]{64}$/),
+        language: languageSchema.default('en'),
+      }).safeParse(await c.req.json().catch(() => null))
       if (!body.success) return c.json({ error: 'invalid_input' }, 400)
       revision = body.data.revision
+      language = body.data.language
     }
     if (revision && revision !== report.revision) return c.json({ error: 'report_changed' }, 409)
     if (action === 'send' && !report.lines.length) return c.json({ error: 'no_orders' }, 409)
     const font = await loadOrderPdfFont(c.env.DOCS_BUCKET)
     if (!font) return c.json({ error: 'pdf_font_not_configured' }, 503)
-    const pdf = await renderKitchenPdf(report, font)
-    const filename = `kitchen-${report.filters.date}-${report.filters.period}.pdf`
+    const pdf = await renderKitchenPdf(report, font, language)
+    const filename = `kitchen-${report.filters.date}-${report.filters.period}-${language}.pdf`
     if (action === 'pdf') return new Response(pdf, { headers: {
       'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${filename}"`, 'cache-control': 'private, no-store',
     } })

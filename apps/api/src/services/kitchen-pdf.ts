@@ -2,16 +2,18 @@ import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib'
 import { formatMalaysiaDateTime } from './order-pdf'
 import { prepareKitchenPrintPeriod } from './kitchen-print-layout'
-import { kitchenIssueLabels, type KitchenLine, type KitchenReport } from '../../../../shared/kitchen'
+import { kitchenIssueLabels, type KitchenLine, type KitchenReport, type KitchenReportLanguage } from '../../../../shared/kitchen'
 
 /** Compact monochrome preparation sheet: period summary above three columns of store tables. */
-export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8Array): Promise<Uint8Array> {
+export async function renderKitchenPdf(
+  report: KitchenReport,
+  fontBytes?: Uint8Array,
+  language: KitchenReportLanguage = fontBytes ? 'zh' : 'en',
+): Promise<Uint8Array> {
   const document = await PDFDocument.create()
   document.registerFontkit(fontkit)
   const font = fontBytes ? await document.embedFont(fontBytes, { subset: true }) : await document.embedFont(StandardFonts.Helvetica)
-  const zh = Boolean(fontBytes)
-  const language = zh ? 'zh' : 'en'
-  const text = (cn: string, en: string) => zh ? cn : en
+  const text = (zh: string, en: string, ms: string) => language === 'zh' ? zh : language === 'ms' ? ms : en
   const safe = (value: string) => fontBytes ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '') : value.replace(/[^\x20-\x7e\n]/g, '?')
   const width = 842, height = 595, margin = 20, bottom = 30
   const gap = 10, columnWidth = (width - margin * 2 - gap * 2) / 3
@@ -35,10 +37,13 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
   const box = (x: number, top: number, w: number, h: number, fill = pale) => page.drawRectangle({ x, y: top - h, width: w, height: h, color: fill })
   const line = (x1: number, y1: number, x2: number, y2: number) => page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness: 0.35, color: rule })
   const right = (value: string, x: number, y: number, size = 8.3) => draw(value, x - font.widthOfTextAtSize(safe(value), size), y, size)
-  const weekday = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'][new Date(report.filters.date + 'T00:00:00Z').getUTCDay()]
+  const weekdays = language === 'ms'
+    ? ['AHAD', 'ISNIN', 'SELASA', 'RABU', 'KHAMIS', 'JUMAAT', 'SABTU']
+    : ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
+  const weekday = weekdays[new Date(report.filters.date + 'T00:00:00Z').getUTCDay()]
   const periodTitle = (period: KitchenLine['period']) => period === 'lunch'
-    ? text('LUNCH | 上午 / 午餐', 'LUNCH / MORNING') : period === 'dinner'
-      ? text('DINNER | 下午 / 晚餐', 'DINNER / AFTERNOON') : text('UNASSIGNED | 待分时段', 'UNASSIGNED')
+    ? text('LUNCH | 上午 / 午餐', 'LUNCH / MORNING', 'MAKAN TENGAH HARI / PAGI') : period === 'dinner'
+      ? text('DINNER | 下午 / 晚餐', 'DINNER / AFTERNOON', 'MAKAN MALAM / PETANG') : text('UNASSIGNED | 待分时段', 'UNASSIGNED', 'BELUM DITETAPKAN')
   const periods: KitchenLine['period'][] = report.filters.period === 'all' ? ['lunch', 'dinner'] : [report.filters.period]
   if (report.lines.some((item) => !item.period)) periods.push(null)
 
@@ -54,46 +59,46 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
       draw(formatMalaysiaDateTime(new Date(report.generatedAt)), margin + 332, y - 16, 8.4)
       const totalX = width - margin - 205
       box(totalX, y, 151, 25, ink)
-      draw(text('总份数 / TOTAL PACKETS', 'TOTAL PACKETS'), totalX + 8, y - 16, 8.5, white)
+      draw(text('总份数 / TOTAL PACKETS', 'TOTAL PACKETS', 'JUMLAH PEK'), totalX + 8, y - 16, 8.5, white)
       box(totalX + 151, y, 54, 25, gray)
       right(String(view.mealCount), width - margin - 9, y - 18, 15)
       y -= 38
-      const scope = report.organizationName + ' / ' + (report.regionName ?? text('全部区域', 'All regions')) + ' / ' + (report.branchName ?? text('全部店铺', 'All stores'))
-      for (const label of wrap(report.filters.date + ' | ' + scope + ' | ' + view.orderCount + text(' 张订单', ' orders') + (continued ? text(' | 续页', ' | continued') : ''), width - margin * 2, 8.4)) { draw(label, margin, y, 8.4); y -= 12 }
+      const scope = report.organizationName + ' / ' + (report.regionName ?? text('全部区域', 'All regions', 'Semua kawasan')) + ' / ' + (report.branchName ?? text('全部店铺', 'All stores', 'Semua kedai'))
+      for (const label of wrap(report.filters.date + ' | ' + scope + ' | ' + view.orderCount + text(' 张订单', ' orders', ' pesanan') + (continued ? text(' | 续页', ' | continued', ' | sambungan') : ''), width - margin * 2, 8.4)) { draw(label, margin, y, 8.4); y -= 12 }
       const metrics = [
-        ['rice_large', text('大饭', 'Large rice')], ['rice_small', text('小饭', 'Small rice')],
-        ['extra_meat', text('加肉', 'Extra meat')], ['extra_vegetable', text('加菜', 'Extra veg')],
-        ['meat_box', text('肉盒', 'Meat boxes')], ['vegetable_box', text('菜盒', 'Veg boxes')], ['tofu_box', text('豆腐盒', 'Tofu boxes')],
+        ['rice_large', text('大饭', 'Large rice', 'Nasi besar')], ['rice_small', text('小饭', 'Small rice', 'Nasi kecil')],
+        ['extra_meat', text('加肉', 'Extra meat', 'Daging tambahan')], ['extra_vegetable', text('加菜', 'Extra veg', 'Sayur tambahan')],
+        ['meat_box', text('肉盒', 'Meat boxes', 'Kotak daging')], ['vegetable_box', text('菜盒', 'Veg boxes', 'Kotak sayur')], ['tofu_box', text('豆腐盒', 'Tofu boxes', 'Kotak tauhu')],
       ].map(([key, label]) => label + ': ' + (view.rows.find((row) => row.key === key)?.total ?? 0)).join('     |     ')
       const metricLines = wrap(metrics, width - margin * 2 - 12, 8.4)
       box(margin, y + 8, width - margin * 2, metricLines.length * 12 + 7, gray)
       metricLines.forEach((label) => { draw(label, margin + 6, y - 3, 8.4); y -= 12 })
       y -= 12
-      const note = text('仅统计未取消订单；大饭、小饭已含在总份数内；加料数量为实际合计。', 'Non-cancelled orders only. Rice sizes are included in packet totals; add-on quantities are actual units.')
+      const note = text('仅统计未取消订单；大饭、小饭已含在总份数内；加料数量为实际合计。', 'Non-cancelled orders only. Rice sizes are included in packet totals; add-on quantities are actual units.', 'Hanya pesanan yang tidak dibatalkan. Saiz nasi termasuk dalam jumlah pek; kuantiti tambahan ialah unit sebenar.')
       for (const label of wrap(note, width - margin * 2, 7.4)) { draw(label, margin, y, 7.4); y -= 10 }
       if (view.issueCount) {
-        for (const label of wrap(text('注意：有 ' + view.issueCount + ' 条明细需核对，已分类总份数可能不完整。请查看带 * 的订单备注。', 'REVIEW: ' + view.issueCount + ' lines need checking; classified packet totals may be incomplete. See * notes below.'), width - margin * 2, 8)) { draw(label, margin, y, 8); y -= 11 }
+        for (const label of wrap(text('注意：有 ' + view.issueCount + ' 条明细需核对，已分类总份数可能不完整。请查看带 * 的订单备注。', 'REVIEW: ' + view.issueCount + ' lines need checking; classified packet totals may be incomplete. See * notes below.', 'SEMAK: ' + view.issueCount + ' baris perlu disemak; jumlah pek mengikut kategori mungkin tidak lengkap. Lihat catatan * di bawah.'), width - margin * 2, 8)) { draw(label, margin, y, 8); y -= 11 }
       }
       return y - 3
     }
 
     // Unknown saved prices stay in the third panel instead of being guessed as free.
     const panelTitles = [
-      text('FREE ADD-ONS / 免费加料', 'FREE ADD-ONS'),
-      text('PAID ADD-ONS / 付费加料', 'PAID ADD-ONS'),
-      text('DRINKS & BOXES / 饮料、配菜及其他', 'DRINKS, BOXES & OTHER'),
+      text('FREE ADD-ONS / 免费加料', 'FREE ADD-ONS', 'TAMBAHAN PERCUMA'),
+      text('PAID ADD-ONS / 付费加料', 'PAID ADD-ONS', 'TAMBAHAN BERBAYAR'),
+      text('DRINKS & BOXES / 饮料、配菜及其他', 'DRINKS, BOXES & OTHER', 'MINUMAN, KOTAK & LAIN-LAIN'),
     ]
     const panelRows = view.panels.map((entries) => entries.length ? entries.flatMap((entry) => {
-      const price = entry.unitPriceSen === null ? text(' / 价格未记录', ' / price unknown') : entry.unitPriceSen > 0 ? ' -> RM' + (entry.unitPriceSen / 100).toFixed(2) : ''
-      const label = entry.name + price + (entry.category === null ? text(' *待归类', ' *unclassified') : '')
+      const price = entry.unitPriceSen === null ? text(' / 价格未记录', ' / price unknown', ' / harga tidak diketahui') : entry.unitPriceSen > 0 ? ' -> RM' + (entry.unitPriceSen / 100).toFixed(2) : ''
+      const label = entry.name + price + (entry.category === null ? text(' *待归类', ' *unclassified', ' *belum dikelaskan') : '')
       return wrap(label, columnWidth - 40, 8.3).map((value, index) => ({ label: value, quantity: index === 0 ? String(entry.quantity) : '' }))
-    }) : [{ label: text('无', 'None'), quantity: '0' }])
+    }) : [{ label: text('无', 'None', 'Tiada'), quantity: '0' }])
     const perSummaryPage = 22
     const summaryPages = Math.max(...panelRows.map((rows) => Math.ceil(rows.length / perSummaryPage)))
     let y = 0
     for (let summaryPage = 0; summaryPage < summaryPages; summaryPage++) {
       y = newSheet(summaryPage > 0)
-      if (summaryPages > 1) { draw(text('汇总部分 ', 'Summary part ') + (summaryPage + 1) + ' / ' + summaryPages, margin, y, 8); y -= 13 }
+      if (summaryPages > 1) { draw(text('汇总部分 ', 'Summary part ', 'Bahagian ringkasan ') + (summaryPage + 1) + ' / ' + summaryPages, margin, y, 8); y -= 13 }
       const chunks = panelRows.map((rows) => rows.slice(summaryPage * perSummaryPage, (summaryPage + 1) * perSummaryPage))
       const rowCount = Math.max(1, ...chunks.map((rows) => rows.length))
       const tableHeight = 17 + rowCount * 12
@@ -111,7 +116,7 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
         page.drawRectangle({ x, y: y - tableHeight, width: columnWidth, height: tableHeight, borderWidth: 0.35, borderColor: rule })
       })
       y -= tableHeight + 15
-      if (summaryPage < summaryPages - 1) draw(text('汇总接下页；店铺明细在本时段汇总之后。', 'Summary continues on the next page; store details follow the summary.'), margin, y, 8)
+      if (summaryPage < summaryPages - 1) draw(text('汇总接下页；店铺明细在本时段汇总之后。', 'Summary continues on the next page; store details follow the summary.', 'Ringkasan bersambung di halaman seterusnya; butiran kedai menyusul.'), margin, y, 8)
     }
 
     let column = 0
@@ -122,14 +127,14 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
       columnCursors[column] = bottom
       if (Math.max(...columnCursors) - bottom < 45) {
         columnTop = newSheet(true)
-        draw(text('完整加料汇总见本时段第 ', 'Complete add-on summary starts on page ') + startPage + text(' 页。续页总份数不重复相加。', '. Do not add repeated period totals.'), margin, columnTop, 7.5)
+        draw(text('完整加料汇总见本时段第 ', 'Complete add-on summary starts on page ', 'Ringkasan tambahan lengkap bermula di halaman ') + startPage + text(' 页。续页总份数不重复相加。', '. Do not add repeated period totals.', '. Jangan tambah semula jumlah pada halaman sambungan.'), margin, columnTop, 7.5)
         columnTop -= 17
         columnCursors = [columnTop, columnTop, columnTop]
       }
       column = columnCursors.indexOf(Math.max(...columnCursors))
       cursor = columnCursors[column]
     }
-    if (!view.groups.length) draw(text('本时段没有订单。', 'No orders for this period.'), margin, cursor - 8, 9)
+    if (!view.groups.length) draw(text('本时段没有订单。', 'No orders for this period.', 'Tiada pesanan untuk waktu ini.'), margin, cursor - 8, 9)
 
     for (const group of view.groups) {
       column = columnCursors.indexOf(Math.max(...columnCursors))
@@ -143,7 +148,7 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
           for (const addon of item.addons) details.push('+ ' + addon.name + ' x ' + addon.quantity)
           if (item.issues.length) details.push('* ' + item.issues.map((issue) => kitchenIssueLabels[issue]?.[language] ?? issue).join('; '))
         }
-        if (order.remark?.trim()) details.push(text('备注: ', 'Note: ') + order.remark)
+        if (order.remark?.trim()) details.push(text('备注: ', 'Note: ', 'Catatan: ') + order.remark)
         return {
           quantity: String(order.mealCount),
           names: wrap(order.customerName + '\n' + order.orderNumber, nameWidth - padding * 2, fontSize),
@@ -152,7 +157,7 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
       })
       let rowIndex = 0, offset = 0, part = 0
       while (rowIndex < rows.length) {
-        const title = (group.regionName ?? '-') + ' / ' + (group.branchName ?? '-') + (part ? text('（续）', ' (cont.)') : '')
+        const title = (group.regionName ?? '-') + ' / ' + (group.branchName ?? '-') + (part ? text('（续）', ' (cont.)', ' (samb.)') : '')
         const titleLines = wrap(title, columnWidth - 10, 8.5)
         const titleHeight = titleLines.length * 11 + 6
         const headerHeight = titleHeight + 16
@@ -163,9 +168,9 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
         cursor -= titleHeight
         const gridX = x + rail
         box(gridX, cursor, columnWidth - rail, 16, ink)
-        draw(text('姓名 Name', 'Name'), gridX + padding, cursor - 11, 7.8, white)
-        draw(text('份数', 'Packet'), gridX + nameWidth + 3, cursor - 11, 7.2, white)
-        draw(text('Add-Ons / 加料·备注', 'Add-Ons / Notes'), gridX + nameWidth + quantityWidth + padding, cursor - 11, 7.8, white)
+        draw(text('姓名 Name', 'Name', 'Nama'), gridX + padding, cursor - 11, 7.8, white)
+        draw(text('份数', 'Packet', 'Pek'), gridX + nameWidth + 3, cursor - 11, 7.2, white)
+        draw(text('Add-Ons / 加料·备注', 'Add-Ons / Notes', 'Tambahan / Catatan'), gridX + nameWidth + quantityWidth + padding, cursor - 11, 7.8, white)
         cursor -= 16
         const bodyTop = cursor
         let rowNumber = 0
@@ -182,7 +187,7 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
           box(gridX, cursor, columnWidth - rail, rowHeight, rowNumber % 2 ? white : pale)
           const nameLines = offset < row.names.length ? row.names.slice(offset, offset + take) : row.names.slice(0, take)
           nameLines.forEach((value, index) => draw(value, gridX + padding, cursor - padding - fontSize - index * lineHeight, fontSize))
-          const qty = offset === 0 ? row.quantity : text('续', 'cont.')
+          const qty = offset === 0 ? row.quantity : text('续', 'cont.', 'samb.')
           const qtyX = gridX + nameWidth + (quantityWidth - font.widthOfTextAtSize(safe(qty), 8)) / 2
           draw(qty, qtyX, cursor - padding - fontSize, 8)
           row.details.slice(offset, offset + take).forEach((value, index) => draw(value, gridX + nameWidth + quantityWidth + padding, cursor - padding - fontSize - index * lineHeight, fontSize))
@@ -196,8 +201,8 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
         const bodyHeight = Math.min(bodyTop - bottom, Math.max(65, bodyTop - cursor))
         cursor = bodyTop - bodyHeight
         box(x, bodyTop, rail, bodyHeight, ink)
-        const branch = group.branchName ?? text('未指定', 'Unknown')
-        const verticalLabel = font.widthOfTextAtSize(safe(branch), 8) <= bodyHeight - 8 ? branch : text('店铺', 'STORE')
+        const branch = group.branchName ?? text('未指定', 'Unknown', 'Tidak diketahui')
+        const verticalLabel = font.widthOfTextAtSize(safe(branch), 8) <= bodyHeight - 8 ? branch : text('店铺', 'STORE', 'KEDAI')
         page.drawText(safe(verticalLabel), { x: x + 10.5, y: cursor + 4, size: 8, font, color: white, rotate: degrees(90) })
         for (const edge of [gridX, gridX + nameWidth, gridX + nameWidth + quantityWidth, x + columnWidth]) line(edge, bodyTop, edge, cursor)
         line(gridX, cursor, x + columnWidth, cursor)
@@ -210,7 +215,7 @@ export async function renderKitchenPdf(report: KitchenReport, fontBytes?: Uint8A
   }
   const pages = document.getPages()
   pages.forEach((p, index) => {
-    p.drawText(safe(text('备餐单 | 各时段分开统计 | 续页勿重复相加', 'KITCHEN PREPARATION | Separate periods | Do not add repeated totals')), { x: margin, y: 14, size: 7, font, color: ink })
+    p.drawText(safe(text('备餐单 | 各时段分开统计 | 续页勿重复相加', 'KITCHEN PREPARATION | Separate periods | Do not add repeated totals', 'PERSEDIAAN DAPUR | Asingkan waktu hidangan | Jangan tambah jumlah berulang')), { x: margin, y: 14, size: 7, font, color: ink })
     p.drawText((index + 1) + ' / ' + pages.length, { x: width - 52, y: 14, size: 8, font, color: ink })
   })
   return document.save()

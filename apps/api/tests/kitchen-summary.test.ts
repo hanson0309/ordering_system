@@ -12,7 +12,7 @@ import * as kitchenPdf from '../src/services/kitchen-pdf'
 import * as orderPdf from '../src/services/order-pdf'
 import * as notifications from '../src/services/notifications'
 import { addMembership, createCustomer, createOrder, createProduct, createRegion, createTenant, createUser, db, loginAndGetCookie, SELF } from './helpers'
-import type { KitchenLine, KitchenReport } from '../../../../shared/kitchen'
+import { kitchenIssueLabels, kitchenLabels, type KitchenLine, type KitchenReport } from '../../../shared/kitchen'
 
 const date = '2026-12-03'
 function line(overrides: Partial<KitchenLine> = {}): KitchenLine {
@@ -20,6 +20,13 @@ function line(overrides: Partial<KitchenLine> = {}): KitchenLine {
 }
 
 describe('kitchen quantity rules', () => {
+  it('provides Malay labels for kitchen reports', () => {
+    expect(kitchenLabels.meal.ms).toBe('Kotak makanan')
+    expect(kitchenLabels.extra_meat.ms).toBe('Daging tambahan')
+    expect(kitchenLabels.drink.ms).toBe('Minuman')
+    expect(kitchenIssueLabels.unclassified_addon.ms).toBe('Tambahan belum dikelaskan')
+  })
+
   it('counts meal portions separately from rice sizes, boxes and drinks, preserving unknowns', () => {
     const rows = summarizeKitchenLines([
       line({ addons: [{ name: 'Big rice', groupName: 'Rice', category: 'rice_large', quantity: 3 }, { name: 'Meat', groupName: 'Extras', category: 'extra_meat', quantity: 6 }] }),
@@ -177,7 +184,7 @@ describe('kitchen report and snapshots', () => {
       expect(download.headers.get('content-type')).toBe('application/pdf')
       const send = () => SELF.fetch(`${endpoint}/send?date=${date}`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: report.revision }) })
       expect((await send()).status).toBe(200)
-      expect(sendSpy).toHaveBeenCalledWith(expect.anything(), tenant, expect.any(Uint8Array), `kitchen-${date}-all.pdf`)
+      expect(sendSpy).toHaveBeenCalledWith(expect.anything(), tenant, expect.any(Uint8Array), `kitchen-${date}-all-en.pdf`)
       expect(await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId))).toEqual(before)
       await db().update(orderItems).set({ quantity: 3 }).where(eq(orderItems.id, itemId))
       expect((await send()).status).toBe(409)

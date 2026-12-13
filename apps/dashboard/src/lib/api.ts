@@ -1,4 +1,4 @@
-import type { ProductKitchenCategory, AddonKitchenCategory, KitchenFilters, KitchenReport } from '../../../../shared/kitchen'
+import type { ProductKitchenCategory, AddonKitchenCategory, KitchenFilters, KitchenReport, KitchenReportLanguage } from '../../../../shared/kitchen'
 
 export interface StoreInfo {
   name: string
@@ -493,9 +493,10 @@ export function getKitchenSummary(filters: KitchenFilters, signal?: AbortSignal)
   return request<KitchenReport>(`/dashboard/kitchen-summary?${kitchenQuery(filters)}`, { signal })
 }
 
-export async function downloadKitchenSummary(report: KitchenReport) {
+export async function downloadKitchenSummary(report: KitchenReport, language: KitchenReportLanguage) {
   const query = kitchenQuery(report.filters)
   query.set('revision', report.revision)
+  query.set('language', language)
   const response = await fetch(`/api/dashboard/kitchen-summary/pdf?${query}`, { credentials: 'include' })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
@@ -504,8 +505,8 @@ export async function downloadKitchenSummary(report: KitchenReport) {
   return response.blob()
 }
 
-export function sendKitchenSummary(report: KitchenReport) {
+export function sendKitchenSummary(report: KitchenReport, language: KitchenReportLanguage) {
   return request<{ sent: true; orderCount: number; revision: string }>(`/dashboard/kitchen-summary/send?${kitchenQuery(report.filters)}`, {
-    method: 'POST', body: JSON.stringify({ revision: report.revision }),
+    method: 'POST', body: JSON.stringify({ revision: report.revision, language }),
   })
 }

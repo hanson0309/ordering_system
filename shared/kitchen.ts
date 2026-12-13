@@ -5,19 +5,20 @@ export type AddonKitchenCategory = typeof addonKitchenCategories[number]
 export type KitchenCategory = ProductKitchenCategory | AddonKitchenCategory
 export type KitchenPeriod = 'lunch' | 'dinner'
 export type KitchenPeriodFilter = KitchenPeriod | 'all'
+export type KitchenReportLanguage = 'en' | 'zh' | 'ms'
 
-export const kitchenLabels: Record<KitchenCategory | 'unclassified', { zh: string; en: string; unit: string }> = {
-  meal: { zh: '餐盒总份数', en: 'Meal boxes', unit: '份' },
-  rice_large: { zh: '其中：大饭', en: 'Large rice (included)', unit: '份' },
-  rice_small: { zh: '其中：小饭', en: 'Small rice (included)', unit: '份' },
-  extra_meat: { zh: '加肉', en: 'Extra meat', unit: '份' },
-  extra_vegetable: { zh: '加菜', en: 'Extra vegetables', unit: '份' },
-  meat_box: { zh: '独立肉盒', en: 'Meat boxes', unit: '盒' },
-  vegetable_box: { zh: '独立菜盒', en: 'Vegetable boxes', unit: '盒' },
-  tofu_box: { zh: '独立豆腐盒', en: 'Tofu boxes', unit: '盒' },
-  drink: { zh: '饮料', en: 'Drinks', unit: '件' },
-  other: { zh: '其他', en: 'Other', unit: '件' },
-  unclassified: { zh: '待归类', en: 'Unclassified', unit: '件' },
+export const kitchenLabels: Record<KitchenCategory | 'unclassified', { zh: string; en: string; ms: string; unit: string }> = {
+  meal: { zh: '餐盒总份数', en: 'Meal boxes', ms: 'Kotak makanan', unit: '份' },
+  rice_large: { zh: '其中：大饭', en: 'Large rice (included)', ms: 'Nasi besar (termasuk)', unit: '份' },
+  rice_small: { zh: '其中：小饭', en: 'Small rice (included)', ms: 'Nasi kecil (termasuk)', unit: '份' },
+  extra_meat: { zh: '加肉', en: 'Extra meat', ms: 'Daging tambahan', unit: '份' },
+  extra_vegetable: { zh: '加菜', en: 'Extra vegetables', ms: 'Sayur tambahan', unit: '份' },
+  meat_box: { zh: '独立肉盒', en: 'Meat boxes', ms: 'Kotak daging', unit: '盒' },
+  vegetable_box: { zh: '独立菜盒', en: 'Vegetable boxes', ms: 'Kotak sayur', unit: '盒' },
+  tofu_box: { zh: '独立豆腐盒', en: 'Tofu boxes', ms: 'Kotak tauhu', unit: '盒' },
+  drink: { zh: '饮料', en: 'Drinks', ms: 'Minuman', unit: '件' },
+  other: { zh: '其他', en: 'Other', ms: 'Lain-lain', unit: '件' },
+  unclassified: { zh: '待归类', en: 'Unclassified', ms: 'Belum dikelaskan', unit: '件' },
 }
 
 export interface KitchenFilters {
@@ -82,10 +83,10 @@ export interface KitchenReport {
   lines: KitchenLine[]
 }
 
-export const kitchenIssueLabels: Record<string, { zh: string; en: string }> = {
-  unclassified_product: { zh: '商品待归类', en: 'Unclassified product' },
-  unclassified_addon: { zh: '加料待归类', en: 'Unclassified add-on' },
-  unknown_period: { zh: '供餐时段未确定', en: 'Unknown service period' },
-  legacy_date: { zh: '旧订单日期按马来西亚下单日归入', en: 'Legacy date uses Malaysia order day' },
-  legacy_period: { zh: '旧订单时段参考当前店铺设置，需核对', en: 'Legacy period uses current store setting; verify' },
+export const kitchenIssueLabels: Record<string, { zh: string; en: string; ms: string }> = {
+  unclassified_product: { zh: '商品待归类', en: 'Unclassified product', ms: 'Produk belum dikelaskan' },
+  unclassified_addon: { zh: '加料待归类', en: 'Unclassified add-on', ms: 'Tambahan belum dikelaskan' },
+  unknown_period: { zh: '供餐时段未确定', en: 'Unknown service period', ms: 'Waktu hidangan tidak diketahui' },
+  legacy_date: { zh: '旧订单日期按马来西亚下单日归入', en: 'Legacy date uses Malaysia order day', ms: 'Tarikh pesanan lama menggunakan tarikh pesanan Malaysia' },
+  legacy_period: { zh: '旧订单时段参考当前店铺设置，需核对', en: 'Legacy period uses current store setting; verify', ms: 'Waktu pesanan lama menggunakan tetapan kedai semasa; sila semak' },
 }
