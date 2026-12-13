@@ -29,7 +29,7 @@ import {
 import { newId } from '../lib/id'
 import { scoped } from '../repositories/scoped'
 import { loadOrderPdfFont, renderOrderPdf } from '../services/order-pdf'
-import { sendOrderListNow, sendTelegramTestMessage, TelegramError } from '../services/notifications'
+import { renderPendingOrderList, sendOrderListNow, sendTelegramTestMessage, TelegramError } from '../services/notifications'
 import { decryptSecret, encryptSecret } from '../services/secret-crypto'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
 import { parseMalaysiaCutoff } from '../services/scheduled-meals'
@@ -670,6 +670,22 @@ dashboardRoutes.post('/orders/order-list/send-now', requireRole('admin'), async 
     console.error('Manual order list send failed', error)
     return c.json({ error: 'order_list_send_failed' }, 500)
   }
+})
+
+dashboardRoutes.get('/orders/order-list/pdf', async (c) => {
+  const tenantId = c.get('tenant').tenantId
+  const region = await resolveRegion(c)
+  if (region === false) return c.json({ error: 'not_found' }, 404)
+  const result = await renderPendingOrderList(c.env, tenantId, region?.id)
+  if (!result) return c.json({ error: 'not_found' }, 404)
+  if (!result.pdf) return c.json({ error: 'no_pending_orders' }, 409)
+  return new Response(result.pdf, {
+    headers: {
+      'content-type': 'application/pdf',
+      'content-disposition': `attachment; filename="${result.filename}"`,
+      'cache-control': 'private, no-store',
+    },
+  })
 })
 
 dashboardRoutes.get('/orders/:orderId', async (c) => {

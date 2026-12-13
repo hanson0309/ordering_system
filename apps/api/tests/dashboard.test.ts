@@ -948,6 +948,30 @@ describe('tenant dashboard', () => {
     else (env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY: string }).TELEGRAM_SETTINGS_ENCRYPTION_KEY = previousKey
   })
 
+  it('downloads the pending order summary without consuming its notifications', async () => {
+    const user = await createUser('download-digest-admin@example.com')
+    const tenant = await createTenant('Download Digest Store', 'download-digest-store', user)
+    const product = await createProduct(tenant, { priceSen: 1250 })
+    const created = await postPublicOrder('download-digest-store', {
+      idempotencyKey: 'download-digest-order',
+      customer: { name: 'Download Customer', phone: '0169999999' },
+      items: [{ productId: product, quantity: 2 }],
+    })
+    const { orderId } = await created.json<{ orderId: string }>()
+    await addMembership(user, tenant, 'admin')
+    const cookie = await loginAndGetCookie('download-digest-admin@example.com')
+    const before = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId))
+
+    const response = await SELF.fetch(`https://test.local/api/dashboard/orders/order-list/pdf?regionId=region_default_${tenant}`, {
+      headers: { cookie },
+    })
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('application/pdf')
+    expect(new TextDecoder().decode((await response.arrayBuffer()).slice(0, 5))).toBe('%PDF-')
+    expect(await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId))).toEqual(before)
+  })
+
   it('reports missing Telegram configuration when an admin manually sends the order list', async () => {
     const tenant = await createTenant('Unconfigured Digest Store', 'unconfigured-digest-store')
     const product = await createProduct(tenant, { priceSen: 900 })

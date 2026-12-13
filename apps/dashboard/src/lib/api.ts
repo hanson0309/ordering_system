@@ -350,6 +350,11 @@ export function sendDashboardOrderListNow(regionId?: string | null) {
   return request<{ sent: true; orderCount: number }>(`/dashboard/orders/order-list/send-now${suffix}`, { method: 'POST' })
 }
 
+export function getDashboardOrderListDownloadUrl(regionId?: string | null) {
+  const suffix = regionId ? `?regionId=${encodeURIComponent(regionId)}` : ''
+  return `/api/dashboard/orders/order-list/pdf${suffix}`
+}
+
 export function getDashboardPaymentReceipt(orderId: string, branchId?: string | null) {
   return `/api/dashboard/orders/${orderId}/payment-receipt${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ''}`
 }

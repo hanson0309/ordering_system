@@ -123,6 +123,59 @@ export async function sendOrderListNow(env: Env, tenantId: string, regionId?: st
   return orderCount
 }
 
+export async function renderPendingOrderList(env: Env, tenantId: string, regionId?: string, now = new Date()) {
+  const db = createDb(env)
+  const [tenant] = await db.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId)).limit(1)
+  if (!tenant) return null
+
+  const parts = malaysiaDateParts(now)
+  const regionPredicate = regionId
+    ? inArray(orders.branchId, db.select({ id: branches.id }).from(branches).where(and(eq(branches.tenantId, tenantId), eq(branches.regionId, regionId))))
+    : undefined
+  const rows = await db.select({
+    id: orders.id,
+    orderNumber: orders.orderNumber,
+    createdAt: orders.createdAt,
+    customerName: customers.name,
+    customerPhone: customers.phone,
+    remark: orders.remark,
+    totalSen: orders.totalSen,
+    regionName: regions.name,
+    branchName: branches.name,
+  }).from(orders)
+    .innerJoin(customers, and(eq(customers.id, orders.customerId), eq(customers.tenantId, tenantId)))
+    .leftJoin(branches, and(eq(branches.id, orders.branchId), eq(branches.tenantId, tenantId)))
+    .leftJoin(regions, and(eq(regions.id, branches.regionId), eq(regions.tenantId, tenantId)))
+    .innerJoin(notificationJobs, and(eq(notificationJobs.orderId, orders.id), eq(notificationJobs.tenantId, tenantId)))
+    .where(and(
+      eq(orders.tenantId, tenantId),
+      regionPredicate,
+      or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled')),
+    ))
+    .orderBy(asc(orders.createdAt))
+
+  if (rows.length === 0) return { pdf: null, orderCount: 0, filename: `order-list-${parts.date}.pdf` }
+
+  const orderIds = rows.map((row) => row.id)
+  const items = await db.select({
+    orderId: orderItems.orderId,
+    productNameSnapshot: orderItems.productNameSnapshot,
+    quantity: orderItems.quantity,
+    optionsSnapshot: orderItems.optionsSnapshot,
+  }).from(orderItems)
+    .where(and(eq(orderItems.tenantId, tenantId), inArray(orderItems.orderId, orderIds)))
+    .orderBy(asc(orderItems.id))
+  const itemsByOrder = new Map<string, Array<{ productNameSnapshot: string; quantity: number; optionsSnapshot: typeof orderItems.$inferSelect.optionsSnapshot }>>()
+  for (const item of items) itemsByOrder.set(item.orderId, [...(itemsByOrder.get(item.orderId) ?? []), item])
+  const fontBytes = await loadOrderPdfFont(env.DOCS_BUCKET)
+  const pdf = await renderOrderListPdf({
+    organizationName: tenant.name,
+    businessDate: parts.date,
+    orders: rows.map((row) => ({ ...row, items: itemsByOrder.get(row.id) ?? [] })),
+  }, { fontBytes })
+  return { pdf, orderCount: rows.length, filename: `order-list-${parts.date}.pdf` }
+}
+
 /** Explicit user-requested report delivery; never changes per-order notification state. */
 export async function sendKitchenDocument(env: Env, tenantId: string, pdf: Uint8Array, filename: string) {
   const db = createDb(env)
