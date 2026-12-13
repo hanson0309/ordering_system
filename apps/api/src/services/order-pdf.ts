@@ -344,8 +344,8 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
     }
   }
 
-  const drawAddonSummary = (storeName: string, storeOrders: OrderListPdfRow[], regionName: string) => {
-    const summary = summarizeOrderListAddOns(storeOrders.flatMap((order) => order.items))
+  const drawAddonSummary = (regionName: string, orders: OrderListPdfRow[]) => {
+    const summary = summarizeOrderListAddOns(orders.flatMap((order) => order.items))
     if (!summary.free.length && !summary.paid.length) return
     const rowsPerColumn = 30
     const pageCount = Math.max(Math.ceil(summary.free.length / rowsPerColumn), Math.ceil(summary.paid.length / rowsPerColumn))
@@ -353,7 +353,7 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
       pageNumber += 1
       const page = document.addPage([pageWidth, pageHeight])
       drawPageHeader(page, regionName, pageNumber)
-      draw(page, `ADD-ON SUMMARY - ${storeName}`, margin, pageHeight - margin - 82, 11, bold, dark, pageWidth - margin * 2)
+      draw(page, 'ADD-ON SUMMARY - ALL STORES', margin, pageHeight - margin - 82, 11, bold, dark, pageWidth - margin * 2)
       const top = pageHeight - margin - 106
       const gap = 18
       const columnWidth = (pageWidth - margin * 2 - gap) / 2
@@ -384,7 +384,7 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
 
   let pageNumber = 0
   for (const group of groups) {
-    for (const store of group.stores) drawAddonSummary(store.name, store.orders, group.name)
+    drawAddonSummary(group.name, group.stores.flatMap((store) => store.orders))
     const cards = group.stores.flatMap((store) => {
       const cardsForStore: Array<{ name: string; orders: OrderListPdfRow[] }> = []
       for (let start = 0; start < store.orders.length; start += 14) {

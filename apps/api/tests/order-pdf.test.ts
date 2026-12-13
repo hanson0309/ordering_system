@@ -106,6 +106,24 @@ describe('order PDF formatting', () => {
     expect(document.getPageCount()).toBe(2)
   })
 
+  it('combines add-on totals across stores into one region summary page', async () => {
+    const orders = Array.from({ length: 20 }, (_, index) => ({
+      orderNumber: `ORD-SUMMARY-${index}`,
+      createdAt: new Date(),
+      customerName: `Customer ${index}`,
+      customerPhone: '0123456789',
+      remark: null,
+      totalSen: 850,
+      regionName: 'UPM',
+      branchName: `Location ${index}`,
+      items: [{ productNameSnapshot: 'Lunch', quantity: 1, optionsSnapshot: [{ groupName: 'Add-ons', options: [{ optionName: '+ Meat', quantity: 1, unitPriceSen: 400 }] }] }],
+    }))
+
+    const document = await PDFDocument.load(await renderOrderListPdf({ organizationName: 'Wonderful', businessDate: '2026-12-14', orders }))
+
+    expect(document.getPageCount()).toBe(4)
+  })
+
   it('adds a page when a region has more store cards than the grid holds', async () => {
     const orders = Array.from({ length: 13 }, (_, index) => ({
       orderNumber: `ORD-${index}`,
