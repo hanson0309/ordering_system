@@ -4,7 +4,7 @@
 
 **Goal:** Add weekly recurring meal templates and populate the confirmed menu and locations for tenant `aa1234`.
 
-**Architecture:** A product can be a dated meal or a recurring weekday meal. Public reads expand recurring meals into dated offers for the next 14 Malaysia-local days, and order writes validate and snapshot the selected date and branch rule. Branches carry an optional service period so morning and afternoon delivery points see the matching recurring offers.
+**Architecture:** A product can be a dated meal or a recurring weekday meal. Public reads expand recurring meals into dated offers through the end of the active Malaysia-local week, and order writes validate and snapshot the selected date and branch rule. Branches carry an optional service period so morning and afternoon delivery points see the matching recurring offers.
 
 **Tech Stack:** Cloudflare D1, Drizzle, Hono, React, TypeScript, Vitest, Wrangler.
 
@@ -15,7 +15,7 @@
 - Never overwrite or delete the existing `aa` location or product/order history.
 - Keep add-ons ordinary products; only scheduled meals have cutoffs.
 - Price values are stored in integer sen; rule prices are additive adjustments to the product base price.
-- Recurrence uses Malaysia local dates, Monday-Friday, and shows a 14-day rolling window.
+- Recurrence uses Malaysia local dates and shows the remaining Monday-Friday dates in the active calendar week.
 - Do not claim to calculate free delivery from quantity or distance.
 
 ---
@@ -52,7 +52,7 @@
 
 **Files:** `apps/api/src/routes/public.ts`, `apps/api/src/services/orders.ts`, order tests, `apps/store/src/lib/api.ts`, cart state/components, storefront tests.
 
-- [ ] Add failing public API tests for the next 14 days, correct branch period, selected location price, and non-recurring add-ons.
+- [ ] Add failing public API tests for the active week, correct branch period, selected location price, and non-recurring add-ons.
 - [ ] Add failing order tests for valid occurrence orders, duplicate product on separate dates, incorrect weekday, wrong branch period, and passed cutoff.
 - [ ] Implement response expansion and server validation; save actual service date/period/pricing snapshots to order items.
 - [ ] Update cart identity to `(productId, serviceDate)` and include service date when submitting a recurring offer.

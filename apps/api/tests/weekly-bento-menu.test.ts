@@ -14,6 +14,7 @@ import {
   isScheduledMealOpen,
   malaysiaWeekday,
   parseMalaysiaCutoff,
+  remainingWeekdaysInMalaysiaWeek,
   resolveEffectiveProductPrices,
 } from '../src/services/scheduled-meals'
 import { createOrder as createPublicOrder } from '../src/services/orders'
@@ -95,6 +96,13 @@ describe('scheduled meal pricing', () => {
     expect(expandWeeklyMealDates({ weekday: 1, fromDate: '2026-10-27', days: 14 })).toEqual([
       '2026-11-02', '2026-11-09',
     ])
+  })
+
+  it('limits recurring offers to the remaining weekdays in the active Malaysia week', () => {
+    expect(remainingWeekdaysInMalaysiaWeek('2026-10-26')).toBe(5)
+    expect(remainingWeekdaysInMalaysiaWeek('2026-10-30')).toBe(1)
+    expect(remainingWeekdaysInMalaysiaWeek('2026-10-31')).toBe(0)
+    expect(remainingWeekdaysInMalaysiaWeek('2026-11-01')).toBe(0)
   })
 
   it('converts Malaysia cutoff time to UTC and closes at the exact instant', () => {
@@ -203,7 +211,7 @@ describe('scheduled meal pricing', () => {
     const order = await createPublicOrder(db(), tenantId, {
       idempotencyKey: 'recurring-meal-order', customer: { name: 'Weekly customer', phone: '0180000002' },
       items: [{ productId, quantity: 1, serviceDate: '2026-10-28' }],
-    }, branch.id, new Date('2026-10-28T00:00:00.000Z'))
+    }, branch.id, new Date('2026-10-26T00:00:00.000Z'))
     expect(order.totalSen).toBe(850)
     expect(await db().select().from(orderItems).where(eq(orderItems.orderId, order.id))).toMatchObject([
       { serviceDateSnapshot: '2026-10-28', servicePeriodSnapshot: 'lunch', pricingRuleNameSnapshot: 'UPM Student' },
@@ -212,34 +220,39 @@ describe('scheduled meal pricing', () => {
     await expect(createPublicOrder(db(), tenantId, {
       idempotencyKey: 'recurring-meal-wrong-weekday', customer: { name: 'Weekly customer', phone: '0180000002' },
       items: [{ productId, quantity: 1, serviceDate: '2026-10-29' }],
-    }, branch.id, new Date('2026-10-28T00:00:00.000Z'))).rejects.toThrow()
+    }, branch.id, new Date('2026-10-26T00:00:00.000Z'))).rejects.toThrow()
 
     await expect(createPublicOrder(db(), tenantId, {
-      idempotencyKey: 'recurring-meal-future-date', customer: { name: 'Weekly customer', phone: '0180000002' },
-      items: [{ productId, quantity: 1, serviceDate: '2026-11-04' }],
+      idempotencyKey: 'recurring-meal-too-far-ahead', customer: { name: 'Weekly customer', phone: '0180000002' },
+      items: [{ productId, quantity: 1, serviceDate: '2026-11-18' }],
     }, branch.id, new Date('2026-10-28T00:00:00.000Z'))).rejects.toThrow()
   })
 
-  it('returns only the current Malaysia date for a weekly meal storefront', async () => {
-    const tenantId = await createTenant('Today only bento', 'today-only-bento')
-    const productId = await createProduct(tenantId, { name: 'Today only meal', priceSen: 850 })
+  it('returns weekly meal dates only from the active Malaysia week', async () => {
+    const tenantId = await createTenant('Active week bento', 'active-week-bento')
+    const productId = await createProduct(tenantId, { name: 'Weekly meal', priceSen: 850 })
     const [branch] = await db().select().from(branches).where(eq(branches.tenantId, tenantId)).limit(1)
     const ruleId = newId('price-rule')
     await db().insert(pricingRules).values({ id: ruleId, tenantId, name: 'UPM Student', sortOrder: 0 })
     await db().update(branches).set({ pricingRuleId: ruleId }).where(eq(branches.id, branch.id))
     const today = getMalaysiaDate(new Date())
+    const weekday = new Date(`${today}T00:00:00.000Z`).getUTCDay()
+    const targetWeekday = weekday === 5 ? 5 : weekday + 1
+    const expectedDate = weekday >= 1 && weekday <= 5
+      ? new Date(Date.parse(`${today}T00:00:00.000Z`) + (weekday === 5 ? 0 : 86_400_000)).toISOString().slice(0, 10)
+      : null
     await db().update(products).set({
       servicePeriod: 'lunch',
-      weeklyDay: malaysiaWeekday(today),
+      weeklyDay: targetWeekday,
       weeklyCutoffTime: '23:59',
     }).where(eq(products.id, productId))
     await db().insert(scheduledMealPrices).values({ id: newId('scheduled-price'), tenantId, productId, pricingRuleId: ruleId, priceSen: 0 })
 
-    const response = await getPublic('today-only-bento', '/products')
+    const response = await getPublic('active-week-bento', '/products')
     expect(response.status).toBe(200)
     const body = await response.json<{ products: Array<{ id: string; serviceDate: string | null }> }>()
-    expect(body.products.filter((product) => product.id === productId)).toEqual([
-      expect.objectContaining({ id: productId, serviceDate: today }),
+    expect(body.products.filter((product) => product.id === productId).map((product) => product.serviceDate)).toEqual([
+      ...(expectedDate ? [expectedDate] : []),
     ])
   })
 

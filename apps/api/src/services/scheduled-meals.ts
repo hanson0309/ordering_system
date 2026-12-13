@@ -28,6 +28,11 @@ export function malaysiaWeekday(serviceDate: string): number {
   return date.getUTCDay()
 }
 
+export function remainingWeekdaysInMalaysiaWeek(fromDate: string): number {
+  const weekday = malaysiaWeekday(fromDate)
+  return weekday >= 1 && weekday <= 5 ? 6 - weekday : 0
+}
+
 export function getMalaysiaDate(now: Date): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit',

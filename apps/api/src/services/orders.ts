@@ -9,9 +9,11 @@ import {
   isScheduledMealOpen,
   isWeeklyMeal,
   getMalaysiaDate,
+  expandWeeklyMealDates,
   getBranchPricingRule,
   malaysiaWeekday,
   parseMalaysiaCutoff,
+  remainingWeekdaysInMalaysiaWeek,
   resolveEffectiveProductPrices,
 } from './scheduled-meals'
 
@@ -97,7 +99,13 @@ export async function createOrder(
     }
     let occurrence = product
     if (isWeeklyMeal(product)) {
-      if (!item.serviceDate || item.serviceDate !== malaysiaToday || product.weeklyDay == null || !product.weeklyCutoffTime || !product.servicePeriod || malaysiaWeekday(item.serviceDate) !== product.weeklyDay) throw new OrderValidationError('invalid_scheduled_product')
+      if (!item.serviceDate || product.weeklyDay == null || !product.weeklyCutoffTime || !product.servicePeriod || malaysiaWeekday(item.serviceDate) !== product.weeklyDay) throw new OrderValidationError('invalid_scheduled_product')
+      const availableDates = expandWeeklyMealDates({
+        weekday: product.weeklyDay,
+        fromDate: malaysiaToday,
+        days: remainingWeekdaysInMalaysiaWeek(malaysiaToday),
+      })
+      if (!availableDates.includes(item.serviceDate)) throw new OrderValidationError('invalid_scheduled_product')
       if (branch?.deliveryPeriod && branch.deliveryPeriod !== product.servicePeriod) throw new OrderValidationError('invalid_scheduled_product')
       occurrence = { ...product, serviceDate: item.serviceDate, orderCutoffAt: parseMalaysiaCutoff(item.serviceDate, product.weeklyCutoffTime) }
     } else {
