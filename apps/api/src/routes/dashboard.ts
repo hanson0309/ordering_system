@@ -5,6 +5,7 @@ import { requireAuth, requirePlatformAdmin, requireRole, requireTenant } from '.
 import { normalizeUsername } from '../auth/username'
 import { hashPassword } from '../auth/password'
 import { createDb } from '../db/client'
+import { chunkRowsForParameterLimit } from '../db/batching'
 import {
   accountTelegramSettings,
   auditLogs,
@@ -319,9 +320,13 @@ dashboardRoutes.post('/branches', requireRole('admin'), async (c) => {
     const sourceCategories = await db.select().from(categories).where(and(eq(categories.tenantId, tenantId), branchPredicate(categories, sourceBranchId)))
     const categoryMap = new Map<string, string>()
     for (const category of sourceCategories) categoryMap.set(category.id, newId('cat'))
-    if (sourceCategories.length > 0) statements.push(db.insert(categories).values(sourceCategories.map((category) => ({ id: categoryMap.get(category.id)!, tenantId, branchId, name: category.name, sortOrder: category.sortOrder }))))
+    for (const categoryRows of chunkRowsForParameterLimit(sourceCategories, 5)) {
+      statements.push(db.insert(categories).values(categoryRows.map((category) => ({ id: categoryMap.get(category.id)!, tenantId, branchId, name: category.name, sortOrder: category.sortOrder }))))
+    }
     const sourceProducts = await db.select().from(products).where(and(eq(products.tenantId, tenantId), branchPredicate(products, sourceBranchId)))
-    if (sourceProducts.length > 0) statements.push(db.insert(products).values(sourceProducts.map((product) => ({ id: newId('prod'), tenantId, branchId, categoryId: product.categoryId ? categoryMap.get(product.categoryId) ?? null : null, name: product.name, imageUrl: product.imageUrl, priceSen: product.priceSen, addonConfig: product.addonConfig, kitchenCategory: product.kitchenCategory, isPublic: product.isPublic, isAvailable: product.isAvailable, serviceDate: product.serviceDate, servicePeriod: product.servicePeriod, orderCutoffAt: product.orderCutoffAt, weeklyDay: product.weeklyDay, weeklyCutoffTime: product.weeklyCutoffTime }))))
+    for (const productRows of chunkRowsForParameterLimit(sourceProducts, 16)) {
+      statements.push(db.insert(products).values(productRows.map((product) => ({ id: newId('prod'), tenantId, branchId, categoryId: product.categoryId ? categoryMap.get(product.categoryId) ?? null : null, name: product.name, imageUrl: product.imageUrl, priceSen: product.priceSen, addonConfig: product.addonConfig, kitchenCategory: product.kitchenCategory, isPublic: product.isPublic, isAvailable: product.isAvailable, serviceDate: product.serviceDate, servicePeriod: product.servicePeriod, orderCutoffAt: product.orderCutoffAt, weeklyDay: product.weeklyDay, weeklyCutoffTime: product.weeklyCutoffTime }))))
+    }
   }
   await db.batch(statements as [any, ...any[]])
   return c.json({ branch: { id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug: parsed.data.slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, isDefault: makeDefault }, syncedDefault: parsed.data.syncDefault }, 201)

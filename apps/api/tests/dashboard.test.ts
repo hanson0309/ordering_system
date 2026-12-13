@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { accountTelegramSettings, auditLogs, branches, categories, customers, notificationJobs, orderItems, orders, pricingRules, productImages, products, regions, scheduledMealPrices, tenantSettings, users } from '../src/db/schema'
 import { newId } from '../src/lib/id'
+import { chunkRowsForParameterLimit } from '../src/db/batching'
 import { processDueNotifications } from '../src/services/notifications'
 import { getAnalyticsRange, getMalaysiaDayStart } from '../src/routes/dashboard'
 import type { Env } from '../src/types'
@@ -23,6 +24,15 @@ import {
 } from './helpers'
 
 describe('tenant dashboard', () => {
+  it('chunks copied menu rows below the D1 bound-parameter limit', () => {
+    const rows = Array.from({ length: 10 }, (_, index) => ({ index }))
+
+    const chunks = chunkRowsForParameterLimit(rows, 16)
+
+    expect(chunks.map((chunk) => chunk.length)).toEqual([6, 4])
+    expect(chunks.flat()).toEqual(rows)
+  })
+
   it('calculates the dashboard day boundary in Malaysia time', () => {
     expect(getMalaysiaDayStart(new Date('2026-10-17T01:30:00.000Z')).toISOString()).toBe('2026-10-16T16:00:00.000Z')
     expect(getMalaysiaDayStart(new Date('2026-10-17T16:00:00.000Z')).toISOString()).toBe('2026-10-17T16:00:00.000Z')
