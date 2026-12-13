@@ -94,6 +94,47 @@ describe('kitchen report and snapshots', () => {
     expect((await getKitchenReport(db(), tenant, { date, period: 'all' })).rows.find((r) => r.key === 'meal')?.dinner).toBe(2)
   })
 
+  it('classifies legacy UPM add-on snapshots that predate kitchen categories', async () => {
+    const tenant = await createTenant('Kitchen add-on fallback', 'kitchen-addon-fallback')
+    const customer = await createCustomer(tenant)
+    const orderId = await createOrder(tenant, customer, 'KITCHEN-ADDON-FALLBACK')
+    await db().insert(orderItems).values({
+      id: newId('item'),
+      tenantId: tenant,
+      orderId,
+      productNameSnapshot: 'Monday Lunch Bento',
+      unitPriceSenSnapshot: 2050,
+      quantity: 2,
+      kitchenCategorySnapshot: 'meal',
+      serviceDateSnapshot: date,
+      servicePeriodSnapshot: 'lunch',
+      preparationDateSnapshot: date,
+      preparationPeriodSnapshot: 'lunch',
+      optionsSnapshot: [
+        {
+          groupId: 'extras',
+          groupName: 'Add-ons',
+          options: [
+            { optionId: 'meat', optionName: '+ Meat', quantity: 1, unitPriceSen: 400 },
+            { optionId: 'veg', optionName: '+ Local Vegetable', quantity: 1, unitPriceSen: 200 },
+          ],
+        },
+        {
+          groupId: 'drinks',
+          groupName: 'Drinks (max 1)',
+          options: [{ optionId: 'coke', optionName: 'Coca-Cola', quantity: 1, unitPriceSen: 300 }],
+        },
+      ],
+    })
+
+    const report = await getKitchenReport(db(), tenant, { date, period: 'all' })
+
+    expect(report.issueCount).toBe(0)
+    expect(report.rows.find((row) => row.key === 'extra_meat')?.lunch).toBe(2)
+    expect(report.rows.find((row) => row.key === 'extra_vegetable')?.lunch).toBe(2)
+    expect(report.rows.find((row) => row.key === 'drink:Coca-Cola')?.lunch).toBe(2)
+  })
+
   it('validates authenticated tenant/region/store scope and requires admin role for sending', async () => {
     const tenant = await createTenant('Kitchen API', 'kitchen-api')
     const other = await createTenant('Foreign scope', 'kitchen-foreign-scope')

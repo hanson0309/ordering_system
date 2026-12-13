@@ -3,7 +3,7 @@ import { branches, customers, orderItems, orders, regions, tenants } from '../db
 import type { Db } from '../db/client'
 import {
   addonKitchenCategories, productKitchenCategories,
-  type KitchenCategory, type KitchenFilters, type KitchenLine, type KitchenReport, type KitchenSummaryRow,
+  type AddonKitchenCategory, type KitchenCategory, type KitchenFilters, type KitchenLine, type KitchenReport, type KitchenSummaryRow,
 } from '../../../../shared/kitchen'
 
 export class KitchenScopeError extends Error {}
@@ -12,6 +12,31 @@ export function isKitchenDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const date = new Date(`${value}T00:00:00Z`)
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+const legacyAddonCategories: Record<string, AddonKitchenCategory> = {
+  '+ meat': 'extra_meat',
+  '+ local vegetable': 'extra_vegetable',
+  '+ rice': 'rice_large',
+  '+ rice (extra)': 'rice_large',
+  '- rice': 'other',
+  '+ kuah': 'other',
+  'x capsicum': 'other',
+  'x purple cabbage': 'other',
+  'orange juice': 'drink',
+  'apple juice': 'drink',
+  '100 plus': 'drink',
+  'coca-cola': 'drink',
+}
+
+export function resolveAddonKitchenCategory(
+  name: string,
+  groupName: string,
+  savedCategory: AddonKitchenCategory | null | undefined,
+): AddonKitchenCategory | null {
+  if (savedCategory && addonKitchenCategories.includes(savedCategory)) return savedCategory
+  if (groupName.trim().toLowerCase().startsWith('drinks')) return 'drink'
+  return legacyAddonCategories[name.trim().toLowerCase()] ?? null
 }
 
 /** All counts come from immutable order snapshots, never from today's catalog or notification jobs. */
@@ -78,7 +103,7 @@ export async function getKitchenReport(db: Db, tenantId: string, filters: Kitche
       ? item.kitchenCategorySnapshot : item.serviceDateSnapshot && item.servicePeriodSnapshot ? 'meal' : null
     const addons = (item.optionsSnapshot ?? []).flatMap((group) => group.options.map((option) => ({
       name: option.optionName, groupName: group.groupName,
-      category: option.kitchenCategory && addonKitchenCategories.includes(option.kitchenCategory) ? option.kitchenCategory : null,
+      category: resolveAddonKitchenCategory(option.optionName, group.groupName, option.kitchenCategory),
       quantity: option.quantity * item.quantity,
       unitPriceSen: Number.isInteger(option.unitPriceSen) && option.unitPriceSen >= 0 ? option.unitPriceSen : null,
     }))).filter((addon) => addon.quantity > 0)
