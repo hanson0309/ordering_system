@@ -67,6 +67,8 @@ export interface DashboardOrder {
   regionName: string | null
   branchName: string | null
   hasPaymentReceipt: boolean
+  paymentReceiptCleanupStatus: 'active' | 'deleted'
+  paymentReceiptDeletedAt: string | null
   notificationStatus: string | null
   notificationError: string | null
 }
@@ -458,7 +460,7 @@ export function deleteDashboardProduct(productId: string, branchId?: string | nu
 
 export interface DashboardSettings {
   tenant: { id: string; name: string; slug: string }
-  settings: { businessInfo: Record<string, unknown> | null; orderListSendTime: string | null }
+  settings: { businessInfo: Record<string, unknown> | null; orderListSendTime: string | null; receiptRetentionDays: number }
 }
 
 export function getDashboardSettings() {
@@ -470,6 +472,7 @@ export function updateDashboardSettings(input: {
   slug?: string
   businessInfo?: Record<string, unknown> | null
   orderListSendTime?: string | null
+  receiptRetentionDays?: number
 }) {
   return request<{ settings: typeof input }>('/dashboard/settings', {
     method: 'PATCH',

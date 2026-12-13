@@ -1,10 +1,37 @@
 import { describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { branches, orders } from '../src/db/schema'
+import { auditLogs, branches, orders, tenantSettings } from '../src/db/schema'
 import { isUploadFile } from '../src/services/uploads'
-import { db, createProduct, createTenant, createUser, addMembership, loginAndGetCookie, postPublicOrder, SELF } from './helpers'
+import { cleanupReceipts, isReceiptCleanupDue } from '../src/services/receipt-retention'
+import type { Env } from '../src/types'
+import { db, createProduct, createTenant, createUser, addMembership, loginAndGetCookie, postPublicOrder, SELF, env } from './helpers'
 
 describe('payment QR and receipt uploads', () => {
+  it('runs receipt cleanup only after 03:00 Malaysia time', () => {
+    expect(isReceiptCleanupDue(new Date('2026-12-13T18:59:00.000Z'))).toBe(false)
+    expect(isReceiptCleanupDue(new Date('2026-12-13T19:00:00.000Z'))).toBe(true)
+  })
+
+  it('defaults receipt retention to 90 days and tracks cleanup state per order', async () => {
+    const tenant = await createTenant('Receipt Retention Defaults', 'receipt-retention-defaults')
+    await db().insert(tenantSettings).values({ tenantId: tenant })
+    const product = await createProduct(tenant)
+    const [location] = await db().select().from(branches).where(eq(branches.tenantId, tenant)).limit(1)
+    const created = await postPublicOrder(`receipt-retention-defaults/${location.slug}`, {
+      idempotencyKey: 'receipt-retention-default-order',
+      customer: { name: 'Retention Customer', phone: '0187777777' },
+      items: [{ productId: product, quantity: 1 }],
+    })
+    const { orderId } = await created.json<{ orderId: string }>()
+
+    const [settings] = await db().select().from(tenantSettings).where(eq(tenantSettings.tenantId, tenant))
+    const [order] = await db().select().from(orders).where(eq(orders.id, orderId))
+
+    expect(settings.receiptRetentionDays).toBe(90)
+    expect(order.paymentReceiptCleanupStatus).toBe('active')
+    expect(order.paymentReceiptDeletedAt).toBeNull()
+  })
+
   it('stores a branch QR code and serves it through the matching public location', async () => {
     const tenant = await createTenant('QR Store', 'payment-qr-store')
     const [branch] = await db().insert(branches).values({ id: 'branch-payment-qr', tenantId: tenant, regionId: `region_default_${tenant}`, name: 'Main', slug: 'main', isDefault: true }).returning()
@@ -50,6 +77,10 @@ describe('payment QR and receipt uploads', () => {
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await orderResponse.json<{ orderId: string }>()
+    await db().update(orders).set({
+      paymentReceiptCleanupStatus: 'deleted',
+      paymentReceiptDeletedAt: new Date('2026-01-01T00:00:00Z'),
+    }).where(eq(orders.id, orderId))
     const form = new FormData()
     form.append('file', new Blob(['%PDF-1.4 receipt'], { type: 'application/pdf' }), 'receipt.pdf')
 
@@ -59,6 +90,8 @@ describe('payment QR and receipt uploads', () => {
     expect(saved.paymentReceiptKey).toContain(`orders/${orderId}/payment-receipt`)
     expect(saved.paymentReceiptContentType).toBe('application/pdf')
     expect(saved.paymentReceiptUploadedAt).toBeInstanceOf(Date)
+    expect(saved.paymentReceiptCleanupStatus).toBe('active')
+    expect(saved.paymentReceiptDeletedAt).toBeNull()
 
     const user = await createUser('receipt-dashboard@example.com')
     await addMembership(user, tenant, 'staff')
@@ -100,6 +133,101 @@ describe('payment QR and receipt uploads', () => {
     const oversized = new FormData()
     oversized.append('file', new Blob([new Uint8Array(5 * 1024 * 1024 + 1)], { type: 'image/png' }), 'large.png')
     expect((await SELF.fetch(`https://test.local/api/public/receipt-validation/main/${location.slug}/orders/${orderId}/payment-receipt`, { method: 'POST', body: oversized })).status).toBe(413)
+  })
+
+  it('deletes a completed receipt after retention while preserving the order and auditing cleanup', async () => {
+    const tenant = await createTenant('Receipt Cleanup', 'receipt-cleanup')
+    await db().insert(tenantSettings).values({ tenantId: tenant, receiptRetentionDays: 90 })
+    const product = await createProduct(tenant)
+    const [location] = await db().select().from(branches).where(eq(branches.tenantId, tenant)).limit(1)
+    const created = await postPublicOrder(`receipt-cleanup/${location.slug}`, {
+      idempotencyKey: 'receipt-cleanup-order',
+      customer: { name: 'Cleanup Customer', phone: '0176666666' },
+      items: [{ productId: product, quantity: 1 }],
+    })
+    const { orderId } = await created.json<{ orderId: string }>()
+    const receiptKey = `private/${tenant}/orders/${orderId}/payment-receipt.pdf`
+    const uploadedAt = new Date('2026-08-01T00:00:00.000Z')
+    await env.DOCS_BUCKET.put(receiptKey, 'old receipt')
+    await db().update(orders).set({
+      status: 'completed',
+      paymentReceiptKey: receiptKey,
+      paymentReceiptContentType: 'application/pdf',
+      paymentReceiptUploadedAt: uploadedAt,
+    }).where(eq(orders.id, orderId))
+    const user = await createUser('receipt-cleanup-dashboard@example.com')
+    await addMembership(user, tenant, 'staff')
+    const cookie = await loginAndGetCookie('receipt-cleanup-dashboard@example.com')
+    const now = new Date('2026-12-14T00:00:00.000Z')
+
+    await expect(cleanupReceipts(env as unknown as Env, now)).resolves.toEqual({ deleted: 1, failed: 0 })
+
+    expect(await env.DOCS_BUCKET.get(receiptKey)).toBeNull()
+    const [order] = await db().select().from(orders).where(eq(orders.id, orderId))
+    expect(order).toMatchObject({
+      status: 'completed',
+      paymentReceiptKey: null,
+      paymentReceiptContentType: null,
+      paymentReceiptUploadedAt: uploadedAt,
+      paymentReceiptCleanupStatus: 'deleted',
+      paymentReceiptDeletedAt: now,
+    })
+    expect(await db().select().from(auditLogs).where(eq(auditLogs.targetId, orderId))).toEqual([
+      expect.objectContaining({ action: 'payment_receipt.retention_deleted', targetType: 'order' }),
+    ])
+    const listed = await SELF.fetch(`https://test.local/api/dashboard/orders?branchId=${location.id}`, { headers: { cookie } })
+    expect(listed.status).toBe(200)
+    await expect(listed.json()).resolves.toMatchObject({
+      orders: [expect.objectContaining({
+        id: orderId,
+        hasPaymentReceipt: false,
+        paymentReceiptCleanupStatus: 'deleted',
+        paymentReceiptDeletedAt: now.toISOString(),
+      })],
+    })
+  })
+
+  it('keeps pending, recent, indefinite, and QR receipt files', async () => {
+    const pendingTenant = await createTenant('Pending Receipt', 'pending-receipt')
+    const recentTenant = await createTenant('Recent Receipt', 'recent-receipt')
+    const keepTenant = await createTenant('Keep Receipt', 'keep-receipt')
+    await db().insert(tenantSettings).values([
+      { tenantId: pendingTenant, receiptRetentionDays: 90 },
+      { tenantId: recentTenant, receiptRetentionDays: 90 },
+      { tenantId: keepTenant, receiptRetentionDays: 0 },
+    ])
+    const fixtures = [
+      { tenant: pendingTenant, slug: 'pending-receipt', status: 'pending' as const, uploadedAt: new Date('2026-01-01T00:00:00Z'), key: 'pending-receipt.pdf' },
+      { tenant: recentTenant, slug: 'recent-receipt', status: 'cancelled' as const, uploadedAt: new Date('2026-12-01T00:00:00Z'), key: 'recent-receipt.pdf' },
+      { tenant: keepTenant, slug: 'keep-receipt', status: 'completed' as const, uploadedAt: new Date('2026-01-01T00:00:00Z'), key: 'keep-receipt.pdf' },
+    ]
+    const keys: string[] = []
+    for (const fixture of fixtures) {
+      const product = await createProduct(fixture.tenant)
+      const [location] = await db().select().from(branches).where(eq(branches.tenantId, fixture.tenant)).limit(1)
+      const created = await postPublicOrder(`${fixture.slug}/${location.slug}`, {
+        idempotencyKey: `${fixture.slug}-order`,
+        customer: { name: 'Retention Customer', phone: `01${fixture.tenant.slice(-8)}` },
+        items: [{ productId: product, quantity: 1 }],
+      })
+      const { orderId } = await created.json<{ orderId: string }>()
+      const key = `private/${fixture.tenant}/orders/${orderId}/${fixture.key}`
+      keys.push(key)
+      await env.DOCS_BUCKET.put(key, 'receipt')
+      await db().update(orders).set({
+        status: fixture.status,
+        paymentReceiptKey: key,
+        paymentReceiptContentType: 'application/pdf',
+        paymentReceiptUploadedAt: fixture.uploadedAt,
+      }).where(eq(orders.id, orderId))
+    }
+    const qrKey = 'private/admin/payment-qr.png'
+    await env.DOCS_BUCKET.put(qrKey, 'qr')
+
+    await cleanupReceipts(env as unknown as Env, new Date('2026-12-14T00:00:00Z'))
+
+    for (const key of keys) expect(await env.DOCS_BUCKET.get(key)).not.toBeNull()
+    expect(await env.DOCS_BUCKET.get(qrKey)).not.toBeNull()
   })
 
   it('recognizes File-compatible objects from another realm', () => {

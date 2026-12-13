@@ -113,6 +113,20 @@
       "when": 1795680000000,
       "tag": "0017_product_addons",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797244800000,
+      "tag": "0018_kitchen_summary",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797248400000,
+      "tag": "0019_payment_receipt_retention",
+      "breakpoints": true
     }
   ]
 }

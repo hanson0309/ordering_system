@@ -615,6 +615,8 @@ dashboardRoutes.get('/orders', async (c) => {
       customerPhone: customers.phone,
       remark: orders.remark,
       hasPaymentReceipt: orders.paymentReceiptKey,
+      paymentReceiptCleanupStatus: orders.paymentReceiptCleanupStatus,
+      paymentReceiptDeletedAt: orders.paymentReceiptDeletedAt,
       notificationStatus: notificationJobs.status,
       notificationError: notificationJobs.errorCategory,
       regionName: regions.name,
@@ -1172,9 +1174,13 @@ dashboardRoutes.get('/settings', async (c) => {
   const db = createDb(c.env)
   const [[tenant], [settings]] = await Promise.all([
     db.select({ id: tenants.id, name: tenants.name, slug: tenants.slug }).from(tenants).where(eq(tenants.id, tenantId)).limit(1),
-    db.select({ businessInfo: tenantSettings.businessInfo, orderListSendTime: tenantSettings.orderListSendTime }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId)).limit(1),
+    db.select({
+      businessInfo: tenantSettings.businessInfo,
+      orderListSendTime: tenantSettings.orderListSendTime,
+      receiptRetentionDays: tenantSettings.receiptRetentionDays,
+    }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId)).limit(1),
   ])
-  return c.json({ tenant, settings: settings ?? { businessInfo: null, orderListSendTime: null } })
+  return c.json({ tenant, settings: settings ?? { businessInfo: null, orderListSendTime: null, receiptRetentionDays: 90 } })
 })
 
 const settingsSchema = z.object({
@@ -1182,6 +1188,7 @@ const settingsSchema = z.object({
   slug: z.string().trim().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'invalid_slug').optional(),
   businessInfo: z.record(z.string(), z.unknown()).nullable().optional(),
   orderListSendTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+  receiptRetentionDays: z.number().int().min(0).max(3650).optional(),
 })
 
 dashboardRoutes.patch('/settings', requireRole('admin'), async (c) => {

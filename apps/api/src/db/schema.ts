@@ -117,6 +117,7 @@ export const tenantSettings = sqliteTable('tenant_settings', {
   paymentQrKey: text('payment_qr_key'),
   orderListSendTime: text('order_list_send_time'),
   orderListLastSentDate: text('order_list_last_sent_date'),
+  receiptRetentionDays: integer('receipt_retention_days').notNull().default(90),
   updatedAt: integer('updated_at', { mode: 'timestamp' })
     .notNull()
     .default(sql`(unixepoch())`),
@@ -274,6 +275,8 @@ export const orders = sqliteTable('orders', {
   paymentReceiptKey: text('payment_receipt_key'),
   paymentReceiptContentType: text('payment_receipt_content_type'),
   paymentReceiptUploadedAt: integer('payment_receipt_uploaded_at', { mode: 'timestamp' }),
+  paymentReceiptCleanupStatus: text('payment_receipt_cleanup_status', { enum: ['active', 'deleted'] }).notNull().default('active'),
+  paymentReceiptDeletedAt: integer('payment_receipt_deleted_at', { mode: 'timestamp' }),
   deliveryFeeSenSnapshot: integer('delivery_fee_sen_snapshot').notNull().default(0),
   pricingRuleNameSnapshot: text('pricing_rule_name_snapshot'),
   totalSen: integer('total_sen').notNull(),

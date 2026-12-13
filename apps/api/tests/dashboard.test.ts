@@ -179,12 +179,12 @@ describe('tenant dashboard', () => {
     const update = await SELF.fetch('https://test.local/api/dashboard/settings', {
       method: 'PATCH',
       headers: { cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'UPM', slug: 'upm-custom', orderListSendTime: '18:30' }),
+      body: JSON.stringify({ name: 'UPM', slug: 'upm-custom', orderListSendTime: '18:30', receiptRetentionDays: 180 }),
     })
     expect(update.status).toBe(200)
 
     const settings = await SELF.fetch('https://test.local/api/dashboard/settings', { headers: { cookie } })
-    await expect(settings.json()).resolves.toMatchObject({ settings: { orderListSendTime: '18:30' } })
+    await expect(settings.json()).resolves.toMatchObject({ settings: { orderListSendTime: '18:30', receiptRetentionDays: 180 } })
 
     const store = await SELF.fetch('https://test.local/api/public/upm-custom/main/default')
     expect(store.status).toBe(200)

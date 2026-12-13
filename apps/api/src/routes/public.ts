@@ -197,7 +197,13 @@ publicRoutes.post('/orders/:orderId/payment-receipt', async (c) => {
   const key = `private/${tenant.id}/orders/${orderId}/payment-receipt.${validated.extension}`
   await c.env.DOCS_BUCKET.put(key, validated.bytes, { httpMetadata: { contentType: validated.contentType } })
   if (order.paymentReceiptKey && order.paymentReceiptKey !== key) await c.env.DOCS_BUCKET.delete(order.paymentReceiptKey)
-  await db.update(orders).set({ paymentReceiptKey: key, paymentReceiptContentType: validated.contentType, paymentReceiptUploadedAt: new Date() }).where(scoped(orders, tenant.id, eq(orders.id, orderId)))
+  await db.update(orders).set({
+    paymentReceiptKey: key,
+    paymentReceiptContentType: validated.contentType,
+    paymentReceiptUploadedAt: new Date(),
+    paymentReceiptCleanupStatus: 'active',
+    paymentReceiptDeletedAt: null,
+  }).where(scoped(orders, tenant.id, eq(orders.id, orderId)))
   return c.json({ orderId, uploaded: true })
 })
 
@@ -214,7 +220,13 @@ publicRoutes.delete('/orders/:orderId/payment-receipt', async (c) => {
   if (!order?.paymentReceiptKey) return c.json({ error: 'not_found' }, 404)
 
   await db.update(orders)
-    .set({ paymentReceiptKey: null, paymentReceiptContentType: null, paymentReceiptUploadedAt: null })
+    .set({
+      paymentReceiptKey: null,
+      paymentReceiptContentType: null,
+      paymentReceiptUploadedAt: null,
+      paymentReceiptCleanupStatus: 'deleted',
+      paymentReceiptDeletedAt: new Date(),
+    })
     .where(scoped(orders, tenant.id, eq(orders.id, orderId)))
   await c.env.DOCS_BUCKET.delete(order.paymentReceiptKey)
   return c.json({ orderId, deleted: true })

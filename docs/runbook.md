@@ -75,6 +75,14 @@ To trigger the scheduled handler locally:
 curl http://127.0.0.1:8787/cdn-cgi/local/scheduled
 ```
 
+## Payment receipt retention
+
+Customer payment receipt files are stored in R2 and are independent from the administrator's payment QR images. Each account defaults to retaining receipt files for 90 days. Dashboard administrators can change the value under Organization settings or set it to `0` to keep files indefinitely.
+
+The Worker checks for expired receipts after 03:00 Malaysia time and removes eligible R2 objects in batches of at most 100. An order is eligible only when its status is `completed` or `cancelled` and its receipt was uploaded before the selected retention period. Cleanup preserves the order, items, totals, customer history, and original upload timestamp, clears the receipt pointer, records `payment_receipt_deleted_at`, and writes a `payment_receipt.retention_deleted` audit entry.
+
+Pending, confirmed, and preparing orders are never cleaned automatically. Branch and account payment QR images are excluded from this workflow.
+
 ## Incident handling
 
 1. If the storefront is down, check `/api/health` and the Wrangler deployment logs.
