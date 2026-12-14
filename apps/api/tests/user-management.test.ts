@@ -139,6 +139,66 @@ describe('dashboard user management', () => {
     expect(newCookie).toContain('session=')
   })
 
+  it('lets a platform administrator rename an ordinary account and invalidates its sessions', async () => {
+    const tenant = await createTenant('User Store', 'user-management-rename')
+    const administrator = await createUser('user-management-rename-platform@example.com')
+    const member = await createUser('old-member@example.com', 'member-password-123')
+    await grantPlatformAdmin(administrator)
+    await addMembership(administrator, tenant, 'owner')
+    await addMembership(member, tenant, 'staff')
+    const cookie = await loginAndGetCookie('user-management-rename-platform@example.com')
+    const memberCookie = await loginAndGetCookie('old-member@example.com', 'member-password-123')
+
+    const update = await SELF.fetch(`https://test.local/api/dashboard/users/${member}`, {
+      method: 'PATCH',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: ' Renamed_Member ' }),
+    })
+
+    expect(update.status).toBe(200)
+    await expect(update.json()).resolves.toMatchObject({
+      user: { id: member, username: 'renamed_member' },
+      updated: { username: true },
+    })
+    expect((await SELF.fetch('https://test.local/api/dashboard/orders', { headers: { cookie: memberCookie } })).status).toBe(401)
+
+    const oldLogin = await SELF.fetch('https://test.local/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'old-member', password: 'member-password-123' }),
+    })
+    expect(oldLogin.status).toBe(401)
+    const newCookie = await loginAndGetCookie('renamed_member@example.com', 'member-password-123')
+    expect(newCookie).toContain('session=')
+  })
+
+  it('rejects duplicate or invalid usernames when renaming an account', async () => {
+    const tenant = await createTenant('User Store', 'user-management-rename-validation')
+    const administrator = await createUser('rename-validation-platform@example.com')
+    const member = await createUser('rename-validation-member@example.com')
+    await grantPlatformAdmin(administrator)
+    await addMembership(administrator, tenant, 'owner')
+    await addMembership(member, tenant, 'staff')
+    await createUser('already-used@example.com')
+    const cookie = await loginAndGetCookie('rename-validation-platform@example.com')
+
+    const duplicate = await SELF.fetch(`https://test.local/api/dashboard/users/${member}`, {
+      method: 'PATCH',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'ALREADY-USED' }),
+    })
+    expect(duplicate.status).toBe(409)
+    await expect(duplicate.json()).resolves.toEqual({ error: 'username_taken' })
+
+    const invalid = await SELF.fetch(`https://test.local/api/dashboard/users/${member}`, {
+      method: 'PATCH',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'not valid!' }),
+    })
+    expect(invalid.status).toBe(400)
+    await expect(invalid.json()).resolves.toEqual({ error: 'invalid_input' })
+  })
+
   it('does not allow a platform administrator to edit their own role or password', async () => {
     const tenant = await createTenant('User Store', 'user-management-self')
     const administrator = await createUser('user-management-self-admin@example.com', 'owner-password-123')

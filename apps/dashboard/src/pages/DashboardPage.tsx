@@ -888,6 +888,7 @@ function Users({ users, onCreated }: { users: DashboardUser[]; onCreated: () => 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingUsername, setEditingUsername] = useState('')
   const [editingRole, setEditingRole] = useState<DashboardUser['role']>('staff')
   const [editingPassword, setEditingPassword] = useState('')
 
@@ -912,6 +913,7 @@ function Users({ users, onCreated }: { users: DashboardUser[]; onCreated: () => 
 
   function startEditing(user: DashboardUser) {
     setEditingId(user.id)
+    setEditingUsername(user.username)
     setEditingRole(user.role)
     setEditingPassword('')
     setError(null)
@@ -921,13 +923,18 @@ function Users({ users, onCreated }: { users: DashboardUser[]; onCreated: () => 
     setSaving(true)
     setError(null)
     try {
-      await updateDashboardUser(user.id, { role: editingRole, ...(editingPassword ? { password: editingPassword } : {}) })
+      await updateDashboardUser(user.id, {
+        ...(editingUsername.trim() !== user.username ? { username: editingUsername.trim() } : {}),
+        role: editingRole,
+        ...(editingPassword ? { password: editingPassword } : {}),
+      })
       setEditingId(null)
       setEditingPassword('')
       await onCreated()
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'invalid_input') setError(t('Enter a valid role and password.'))
-      else setError(t('Role and password update failed.'))
+      if (err instanceof ApiError && err.code === 'username_taken') setError(t('This username is already in use.'))
+      else if (err instanceof ApiError && err.code === 'invalid_input') setError(t('Enter a valid username, role, and password.'))
+      else setError(t('Account update failed.'))
     } finally {
       setSaving(false)
     }
@@ -948,7 +955,7 @@ function Users({ users, onCreated }: { users: DashboardUser[]; onCreated: () => 
     </section>
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <div className="border-b border-slate-200 px-4 py-4"><h3 className="font-semibold">{t('Organization accounts')}</h3></div>
-      <div className="divide-y divide-slate-100">{users.map((user) => editingId === user.id ? <div key={user.id} className="space-y-3 bg-slate-50 px-4 py-3"><p className="break-all text-sm font-medium">{user.username}</p><div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto_auto]"><select disabled={user.role === 'owner'} value={editingRole} onChange={(event) => setEditingRole(event.target.value as typeof editingRole)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"><option value="admin">{t('Admin')}</option><option value="staff">{t('Staff')}</option><option value="viewer">{t('Viewer')}</option></select><input type="password" value={editingPassword} onChange={(event) => setEditingPassword(event.target.value)} minLength={8} placeholder={t('Password (leave blank to keep current)')} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /><button type="button" disabled={saving || (editingPassword.length > 0 && editingPassword.length < 8)} onClick={() => void saveUser(user)} className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{t('Save changes')}</button><button type="button" disabled={saving} onClick={() => setEditingId(null)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700">{t('Cancel')}</button></div></div> : <div key={user.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div className="min-w-0"><p className="break-all text-sm font-medium">{user.tenantName ?? user.username}</p><p className="break-all text-xs text-slate-500">{user.username}</p>{user.isCurrentUser && <span className="ml-2 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700">{t('Your account')}</span>}</div><div className="flex items-center gap-2"><span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">{t(user.role === 'owner' ? 'Store owner' : user.role[0].toUpperCase() + user.role.slice(1))}</span>{!user.isCurrentUser && <button type="button" onClick={() => startEditing(user)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">{t('Edit')}</button>}</div></div>)}</div>
+      <div className="divide-y divide-slate-100">{users.map((user) => editingId === user.id ? <div key={user.id} className="space-y-3 bg-slate-50 px-4 py-3"><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium text-slate-600">{t('Username')}<input required autoComplete="off" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_-]{2,31}" value={editingUsername} onChange={(event) => setEditingUsername(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" /></label><label className="text-xs font-medium text-slate-600">{t('Account role')}<select disabled={user.role === 'owner'} value={editingRole} onChange={(event) => setEditingRole(event.target.value as typeof editingRole)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100"><option value="admin">{t('Admin')}</option><option value="staff">{t('Staff')}</option><option value="viewer">{t('Viewer')}</option></select></label><label className="text-xs font-medium text-slate-600">{t('New password (optional)')}<input type="password" value={editingPassword} onChange={(event) => setEditingPassword(event.target.value)} minLength={8} placeholder={t('Leave blank to keep current')} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" /></label></div>{error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}<div className="flex flex-wrap gap-2"><button type="button" disabled={saving || !editingUsername.trim() || (editingPassword.length > 0 && editingPassword.length < 8)} onClick={() => void saveUser(user)} className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{t('Save changes')}</button><button type="button" disabled={saving} onClick={() => setEditingId(null)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700">{t('Cancel')}</button></div></div> : <div key={user.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div className="min-w-0"><p className="break-all text-sm font-medium">{user.tenantName ?? user.username}</p><p className="break-all text-xs text-slate-500">{user.username}</p>{user.isCurrentUser && <span className="ml-2 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700">{t('Your account')}</span>}</div><div className="flex items-center gap-2"><span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">{t(user.role === 'owner' ? 'Store owner' : user.role[0].toUpperCase() + user.role.slice(1))}</span>{!user.isCurrentUser && <button type="button" onClick={() => startEditing(user)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">{t('Edit')}</button>}</div></div>)}</div>
     </section>
   </div>
 }

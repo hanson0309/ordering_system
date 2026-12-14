@@ -242,8 +242,8 @@ export function createDashboardUser(input: { username: string; password: string;
   })
 }
 
-export function updateDashboardUser(userId: string, input: { role?: DashboardUser['role']; password?: string }) {
-  return request<{ user: DashboardUser; updated: { role: boolean; password: boolean } }>(`/dashboard/users/${encodeURIComponent(userId)}`, {
+export function updateDashboardUser(userId: string, input: { username?: string; role?: DashboardUser['role']; password?: string }) {
+  return request<{ user: DashboardUser; updated: { username: boolean; role: boolean; password: boolean } }>(`/dashboard/users/${encodeURIComponent(userId)}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
   })

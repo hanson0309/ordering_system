@@ -59,9 +59,10 @@ const createDashboardUserSchema = z.object({
 })
 
 const updateDashboardUserSchema = z.object({
+  username: z.string().trim().min(3).max(32).optional(),
   role: z.enum(['admin', 'staff', 'viewer']).optional(),
   password: z.string().min(8).max(200).optional(),
-}).refine((value) => value.role !== undefined || value.password !== undefined)
+}).refine((value) => value.username !== undefined || value.role !== undefined || value.password !== undefined)
 
 const pricingRuleSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -144,7 +145,22 @@ dashboardRoutes.patch('/users/:userId', requirePlatformAdmin, async (c) => {
     .limit(1)
   if (!target) return c.json({ error: 'not_found' }, 404)
 
+  let username: string | undefined
+  if (parsed.data.username !== undefined) {
+    const normalizedUsername = normalizeUsername(parsed.data.username)
+    if (!normalizedUsername) return c.json({ error: 'invalid_input' }, 400)
+    username = normalizedUsername
+  }
+  if (username !== undefined && username !== target.username) {
+    const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.username, username)).limit(1)
+    if (existing) return c.json({ error: 'username_taken' }, 409)
+  }
+
   const statements: any[] = []
+  if (username !== undefined && username !== target.username) {
+    statements.push(db.update(users).set({ username }).where(eq(users.id, userId)))
+    statements.push(db.delete(sessions).where(eq(sessions.userId, userId)))
+  }
   if (parsed.data.role !== undefined) {
     statements.push(db.update(memberships).set({ role: parsed.data.role }).where(and(eq(memberships.tenantId, target.tenantId), eq(memberships.userId, userId))))
   }
@@ -152,11 +168,22 @@ dashboardRoutes.patch('/users/:userId', requirePlatformAdmin, async (c) => {
     statements.push(db.update(users).set({ passwordHash: await hashPassword(parsed.data.password) }).where(eq(users.id, userId)))
     statements.push(db.delete(sessions).where(eq(sessions.userId, userId)))
   }
-  await db.batch(statements as [any, ...any[]])
+  if (statements.length > 0) {
+    try {
+      await db.batch(statements as [any, ...any[]])
+    } catch (err) {
+      if (String(err).includes('users_username_unique')) return c.json({ error: 'username_taken' }, 409)
+      throw err
+    }
+  }
 
   return c.json({
-    user: { id: userId, username: target.username, role: parsed.data.role ?? target.role },
-    updated: { role: parsed.data.role !== undefined, password: parsed.data.password !== undefined },
+    user: { id: userId, username: username ?? target.username, role: parsed.data.role ?? target.role },
+    updated: {
+      username: username !== undefined && username !== target.username,
+      role: parsed.data.role !== undefined,
+      password: parsed.data.password !== undefined,
+    },
   })
 })
 
