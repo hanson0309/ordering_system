@@ -98,7 +98,9 @@ export async function getKitchenReport(db: Db, tenantId: string, filters: Kitche
     const period = item.preparationDateSnapshot
       ? item.preparationPeriodSnapshot
       : item.servicePeriodSnapshot ?? row.deliveryPeriod
-    if (filters.period !== 'all' && period && period !== filters.period) continue
+    // Keep ambiguous legacy lines only in the all-day report. Including them in
+    // both period reports would tell the kitchen to prepare the same item twice.
+    if (filters.period !== 'all' && period !== filters.period) continue
     const category = item.kitchenCategorySnapshot && productKitchenCategories.includes(item.kitchenCategorySnapshot)
       ? item.kitchenCategorySnapshot : item.serviceDateSnapshot && item.servicePeriodSnapshot ? 'meal' : null
     const addons = (item.optionsSnapshot ?? []).flatMap((group) => group.options.map((option) => ({

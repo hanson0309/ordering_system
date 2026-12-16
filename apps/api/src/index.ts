@@ -6,6 +6,7 @@ import { publicRoutes } from './routes/public'
 import { dashboardRoutes } from './routes/dashboard'
 import { kitchenRoutes } from './routes/kitchen'
 import { processDueNotifications } from './services/notifications'
+import { processDueKitchenReports } from './services/kitchen-auto-send'
 import { cleanupReceipts, isReceiptCleanupDue } from './services/receipt-retention'
 import type { Env, AppVariables } from './types'
 
@@ -48,7 +49,7 @@ app.notFound((c) => c.json({ error: 'not_found' }, 404))
 export default {
   fetch: app.fetch,
   scheduled: (_event: ScheduledController, env: Env, ctx: ExecutionContext) => {
-    const tasks: Promise<unknown>[] = [processDueNotifications(env)]
+    const tasks: Promise<unknown>[] = [processDueNotifications(env), processDueKitchenReports(env)]
     if (isReceiptCleanupDue()) tasks.push(cleanupReceipts(env))
     ctx.waitUntil(Promise.allSettled(tasks))
   },

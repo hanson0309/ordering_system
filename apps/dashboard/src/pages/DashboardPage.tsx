@@ -19,10 +19,13 @@ import {
   getDashboardProducts,
   deleteDashboardProduct,
   getDashboardSettings,
-  getTelegramAccounts,
-  getTelegramSettings,
-  saveTelegramSettings,
-  testTelegramSettings,
+  getWhatsAppAccounts,
+  getWhatsAppSettings,
+  saveWhatsAppSettings,
+  testWhatsAppSettings,
+  getKitchenAutoSchedule,
+  saveKitchenAutoSchedule,
+  retryKitchenAutoDelivery,
   getDashboardUsers,
   createDashboardUser,
   updateDashboardUser,
@@ -50,6 +53,7 @@ import type {
   DashboardRegion,
   DashboardProduct,
   DashboardSettings,
+  KitchenAutoDelivery,
   DashboardSummary,
   DashboardAnalyticsPeriod,
   DashboardOrder,
@@ -231,13 +235,13 @@ export default function DashboardPage() {
     setMessage(null)
     try {
       const result = await sendDashboardOrderListNow(activeRegionId)
-      setMessage(t('Order list sent successfully ({count} orders).', { count: result.orderCount }))
+      setMessage(t('WhatsApp accepted the order list ({count} orders).', { count: result.orderCount }))
       await loadDashboard()
     } catch (err) {
       if (err instanceof ApiError && err.code === 'no_pending_orders') setError(t('There are no new orders to summarize.'))
-      else if (err instanceof ApiError && err.code === 'telegram_not_configured') setError(t('Telegram is not configured for this account. Ask the platform administrator to add its bot token and chat ID.'))
-      else if (err instanceof ApiError && err.code === 'telegram_rejected') setError(t('Telegram rejected the order list. Check this account’s bot token and chat ID.'))
-      else if (err instanceof ApiError && err.code === 'telegram_unreachable') setError(t('Could not connect to Telegram. Please try again.'))
+      else if (err instanceof ApiError && err.code === 'whatsapp_not_configured') setError(t('WhatsApp is not configured for this account. Ask the platform administrator to add its access token and phone number.'))
+      else if (err instanceof ApiError && err.code === 'whatsapp_rejected') setError(t('WhatsApp rejected the order list. Check this account’s Cloud API settings and template.'))
+      else if (err instanceof ApiError && err.code === 'whatsapp_unreachable') setError(t('Could not connect to WhatsApp. Please try again.'))
       else setError(t('Order list could not be sent.'))
     } finally {
       setSendingOrderList(false)
@@ -293,7 +297,7 @@ export default function DashboardPage() {
           {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} regionId={activeRegionId} canManage={canManageCatalog} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} onRetryNotification={handleRetryNotification} /></div>}
           {tab === 'catalog' && <Catalog products={products} categories={categories} pricingRules={pricingRules} branchId={activeBranchId} canManage={canManageCatalog} onCreated={loadDashboard} />}
           {tab === 'stores' && <Stores tenantSlug={activeOrganization.slug} regions={regions} activeRegionId={activeRegionId} allBranches={allBranches} pricingRules={pricingRules} canManage={canManageCatalog} onBranchesChanged={loadDashboard} />}
-          {tab === 'settings' && <div className="space-y-6"><Settings settings={settings} canManage={canManageCatalog} onSaved={loadDashboard} />{isPlatformAdmin && <TelegramSettings />}</div>}
+          {tab === 'settings' && <div className="space-y-6"><Settings settings={settings} canManage={canManageCatalog} onSaved={loadDashboard} />{isPlatformAdmin && <WhatsAppSettings />}</div>}
           {tab === 'users' && isPlatformAdmin && <Users users={dashboardUsers} onCreated={loadDashboard} />}
         </main>
       </div>
@@ -316,8 +320,8 @@ function Orders({ orders, regionId, canManage, sendingOrderList, onSendOrderList
 function OrdersTable({ orders, onRetryNotification }: { orders: DashboardOrder[]; onRetryNotification: (orderId: string) => Promise<void> }) {
   const { t, language } = useLanguage()
   if (orders.length === 0) return <p className="px-4 py-12 text-center text-sm text-slate-500">{t('No orders yet.')}</p>
-  const notificationLabel = (status: string | null, error: string | null = null) => error === 'telegram_not_configured' || status === 'telegram_not_configured' ? (language === 'en' ? 'Telegram not configured' : 'Telegram 未配置') : status === 'sent' ? t('Sent') : status === 'failed' ? t('Failed') : status === 'retry_scheduled' ? t('Retry scheduled') : t('Pending')
-  return <div className="overflow-x-auto"><table className="w-full min-w-[1120px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3 font-medium">{t('Order')}</th><th className="px-4 py-3 font-medium">{t('Region')}</th><th className="px-4 py-3 font-medium">{t('Store')}</th><th className="px-4 py-3 font-medium">{t('Customer')}</th><th className="px-4 py-3 font-medium">{t('Remark')}</th><th className="px-4 py-3 font-medium">{t('Amount')}</th><th className="px-4 py-3 font-medium">{t('Time')}</th><th className="px-4 py-3 font-medium">{t('Notification')}</th><th className="px-4 py-3 font-medium">{t('Payment')}</th><th className="px-4 py-3 font-medium">{t('File')}</th></tr></thead><tbody className="divide-y divide-slate-100">{orders.map((order) => <tr key={order.id}><td className="px-4 py-3 font-medium">{order.orderNumber}</td><td className="px-4 py-3 text-slate-600">{order.regionName ?? t('Unassigned')}</td><td className="px-4 py-3 text-slate-600">{order.branchName ?? t('General')}</td><td className="px-4 py-3"><div>{order.customerName}</div><div className="text-xs text-slate-400">{order.customerPhone}</div></td><td className="px-4 py-3 text-xs text-slate-500"><div className="max-w-[220px] whitespace-normal [overflow-wrap:anywhere]" title={order.remark || undefined}>{order.remark || '—'}</div></td><td className="px-4 py-3">{formatSen(order.totalSen)}</td><td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{new Date(order.createdAt).toLocaleString(language === 'en' ? 'en-MY' : 'zh-CN')}</td><td className="px-4 py-3"><div className="flex items-center gap-2"><span className={`rounded-full px-2 py-1 text-xs font-medium ${order.notificationStatus === 'sent' ? 'bg-emerald-50 text-emerald-700' : order.notificationStatus === 'failed' ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'}`}>{notificationLabel(order.notificationStatus)}</span>{order.notificationStatus === 'failed' && <button type="button" onClick={() => void onRetryNotification(order.id)} className="text-xs font-medium text-amber-700 hover:text-amber-900">{t('Retry')}</button>}</div></td><td className="px-4 py-3">{order.hasPaymentReceipt ? <div className="flex flex-wrap items-center gap-2"><a href={getDashboardPaymentReceipt(order.id)} target="_blank" rel="noreferrer" className="text-sm font-medium text-emerald-700 hover:text-emerald-900">{t('Preview receipt')}</a><a href={getDashboardPaymentReceiptDownload(order.id)} className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download receipt')}</a></div> : order.paymentReceiptCleanupStatus === 'deleted' ? <span className="text-xs text-slate-400">{language === 'zh' ? '保留期后已删除' : 'Deleted after retention'}</span> : <span className="text-xs text-slate-400">{t('No receipt')}</span>}</td><td className="px-4 py-3"><a href={`/api/dashboard/orders/${order.id}/pdf`} target="_blank" rel="noreferrer" className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download PDF')}</a></td></tr>)}</tbody></table></div>
+  const notificationLabel = (status: string | null, error: string | null = null) => error === 'whatsapp_not_configured' ? (language === 'en' ? 'WhatsApp not configured' : 'WhatsApp 未配置') : error === 'whatsapp_rejected' ? (language === 'en' ? 'WhatsApp rejected' : 'WhatsApp 拒绝发送') : error === 'whatsapp_unreachable' ? (language === 'en' ? 'WhatsApp unavailable' : 'WhatsApp 暂时无法连接') : status === 'sent' ? (language === 'en' ? 'Accepted by WhatsApp' : 'WhatsApp 已接收') : status === 'failed' ? t('Failed') : status === 'retry_scheduled' ? t('Retry scheduled') : t('Pending')
+  return <div className="overflow-x-auto"><table className="w-full min-w-[1120px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3 font-medium">{t('Order')}</th><th className="px-4 py-3 font-medium">{t('Region')}</th><th className="px-4 py-3 font-medium">{t('Store')}</th><th className="px-4 py-3 font-medium">{t('Customer')}</th><th className="px-4 py-3 font-medium">{t('Remark')}</th><th className="px-4 py-3 font-medium">{t('Amount')}</th><th className="px-4 py-3 font-medium">{t('Time')}</th><th className="px-4 py-3 font-medium">{t('Notification')}</th><th className="px-4 py-3 font-medium">{t('Payment')}</th><th className="px-4 py-3 font-medium">{t('File')}</th></tr></thead><tbody className="divide-y divide-slate-100">{orders.map((order) => <tr key={order.id}><td className="px-4 py-3 font-medium">{order.orderNumber}</td><td className="px-4 py-3 text-slate-600">{order.regionName ?? t('Unassigned')}</td><td className="px-4 py-3 text-slate-600">{order.branchName ?? t('General')}</td><td className="px-4 py-3"><div>{order.customerName}</div><div className="text-xs text-slate-400">{order.customerPhone}</div></td><td className="px-4 py-3 text-xs text-slate-500"><div className="max-w-[220px] whitespace-normal [overflow-wrap:anywhere]" title={order.remark || undefined}>{order.remark || '—'}</div></td><td className="px-4 py-3">{formatSen(order.totalSen)}</td><td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{new Date(order.createdAt).toLocaleString(language === 'en' ? 'en-MY' : 'zh-CN')}</td><td className="px-4 py-3"><div className="flex items-center gap-2"><span className={`rounded-full px-2 py-1 text-xs font-medium ${order.notificationStatus === 'sent' ? 'bg-emerald-50 text-emerald-700' : order.notificationStatus === 'failed' ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'}`}>{notificationLabel(order.notificationStatus, order.notificationError)}</span>{order.notificationStatus === 'failed' && <button type="button" onClick={() => void onRetryNotification(order.id)} className="text-xs font-medium text-amber-700 hover:text-amber-900">{t('Retry')}</button>}</div></td><td className="px-4 py-3">{order.hasPaymentReceipt ? <div className="flex flex-wrap items-center gap-2"><a href={getDashboardPaymentReceipt(order.id)} target="_blank" rel="noreferrer" className="text-sm font-medium text-emerald-700 hover:text-emerald-900">{t('Preview receipt')}</a><a href={getDashboardPaymentReceiptDownload(order.id)} className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download receipt')}</a></div> : order.paymentReceiptCleanupStatus === 'deleted' ? <span className="text-xs text-slate-400">{language === 'zh' ? '保留期后已删除' : 'Deleted after retention'}</span> : <span className="text-xs text-slate-400">{t('No receipt')}</span>}</td><td className="px-4 py-3"><a href={`/api/dashboard/orders/${order.id}/pdf`} target="_blank" rel="noreferrer" className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download PDF')}</a></td></tr>)}</tbody></table></div>
 }
 
 function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules, canManage, onBranchesChanged }: { tenantSlug: string; regions: DashboardRegion[]; activeRegionId: string | null; allBranches: DashboardBranch[]; pricingRules: DashboardPricingRule[]; canManage: boolean; onBranchesChanged: (branchId?: string | null, regionId?: string | null) => Promise<void> }) {
@@ -769,21 +773,24 @@ function Settings({ settings, canManage, onSaved }: { settings: DashboardSetting
     <div><label htmlFor="store-slug" className="mb-1.5 block text-sm font-medium">{t('Public link name')}</label><div className="flex items-center"><span className="rounded-l-lg border border-r-0 border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">/</span><input id="store-slug" value={storeSlug} onChange={(event) => setStoreSlug(event.target.value)} disabled={!canManage} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={80} className="min-w-0 flex-1 rounded-r-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /></div><p className="mt-1 text-xs text-slate-400">{t('Use lowercase letters, numbers, and hyphens only.')}</p></div>
     <div><label htmlFor="store-design" className="mb-1.5 block text-sm font-medium">{t('Store style')}</label><select id="store-design" value={design} onChange={(event) => setDesign(event.target.value as typeof design)} disabled={!canManage} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100"><option value="clean">{t('Clean white')}</option><option value="midnight">{t('Midnight blue')}</option><option value="warm">{t('Warm orange')}</option></select></div>
     <div><label htmlFor="store-tagline" className="mb-1.5 block text-sm font-medium">{t('Welcome tagline (optional)')}</label><input id="store-tagline" value={tagline} onChange={(event) => setTagline(event.target.value)} disabled={!canManage} maxLength={160} placeholder={t('e.g. Freshly made every day')} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /></div>
-    <div><label htmlFor="order-list-send-time" className="mb-1.5 block text-sm font-medium">{t('Daily order list time')}</label><input id="order-list-send-time" type="time" value={orderListSendTime} onChange={(event) => setOrderListSendTime(event.target.value)} disabled={!canManage} className="rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /><p className="mt-1 text-xs text-slate-400">{t('Leave empty to disable the daily Telegram order list. Malaysia time.')}</p></div>
+    <div><label htmlFor="order-list-send-time" className="mb-1.5 block text-sm font-medium">{t('Daily order list time')}</label><input id="order-list-send-time" type="time" value={orderListSendTime} onChange={(event) => setOrderListSendTime(event.target.value)} disabled={!canManage} className="rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /><p className="mt-1 text-xs text-slate-400">{t('Leave empty to disable the daily WhatsApp order list. Malaysia time.')}</p></div>
     <div><label htmlFor="receipt-retention-days" className="mb-1.5 block text-sm font-medium">{t('Payment receipt retention')}</label><select id="receipt-retention-days" value={receiptRetentionDays} onChange={(event) => setReceiptRetentionDays(Number(event.target.value))} disabled={!canManage} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100"><option value={0}>{t('Keep indefinitely')}</option><option value={30}>{t('30 days')}</option><option value={90}>{t('90 days (recommended)')}</option><option value={180}>{t('180 days')}</option><option value={365}>{t('365 days')}</option></select><p className="mt-1 text-xs text-slate-400">{t('Only completed or cancelled order receipts are removed. Payment QR images are never deleted.')}</p></div>
-    <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{t('The daily order list is sent to the configured Telegram recipient.')}</p>
+    <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{t('The daily order list is sent to the configured WhatsApp recipient.')}</p>
     {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
     {canManage && <button type="submit" disabled={saving || !storeName.trim() || !storeSlug.trim()} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{saving ? t('Saving...') : t('Save settings')}</button>}
   </form></section>
 }
 
-function TelegramSettings() {
+function WhatsAppSettings() {
   const { t } = useLanguage()
   const [accounts, setAccounts] = useState<{ id: string; username: string; configured: boolean }[]>([])
   const [accountUserId, setAccountUserId] = useState('')
   const [configured, setConfigured] = useState(false)
-  const [botToken, setBotToken] = useState('')
-  const [chatId, setChatId] = useState('')
+  const [accessToken, setAccessToken] = useState('')
+  const [phoneNumberId, setPhoneNumberId] = useState('')
+  const [recipientNumber, setRecipientNumber] = useState('')
+  const [templateName, setTemplateName] = useState('')
+  const [languageCode, setLanguageCode] = useState('en')
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -793,11 +800,11 @@ function TelegramSettings() {
   async function loadAccounts() {
     setLoading(true)
     try {
-      const result = await getTelegramAccounts()
+      const result = await getWhatsAppAccounts()
       setAccounts(result.accounts)
       if (!accountUserId && result.accounts[0]) setAccountUserId(result.accounts[0].id)
     } catch {
-      setError(t('Telegram accounts could not be loaded.'))
+      setError(t('WhatsApp accounts could not be loaded.'))
     } finally {
       setLoading(false)
     }
@@ -809,17 +816,23 @@ function TelegramSettings() {
     if (!accountUserId) return
     let active = true
     setConfigured(false)
-    setChatId('')
-    setBotToken('')
+    setPhoneNumberId('')
+    setRecipientNumber('')
+    setTemplateName('')
+    setLanguageCode('en')
+    setAccessToken('')
     setMessage(null)
     setError(null)
-    void getTelegramSettings(accountUserId).then((result) => {
+    void getWhatsAppSettings(accountUserId).then((result) => {
       if (!active) return
       setConfigured(result.configured)
-      setChatId(result.chatId)
+      setPhoneNumberId(result.phoneNumberId)
+      setRecipientNumber(result.recipientNumber)
+      setTemplateName(result.templateName)
+      setLanguageCode(result.languageCode)
       setAccounts((current) => current.map((account) => account.id === accountUserId ? { ...account, configured: result.configured } : account))
     }).catch(() => {
-      if (active) setError(t('Telegram settings could not be loaded.'))
+      if (active) setError(t('WhatsApp settings could not be loaded.'))
     })
     return () => { active = false }
   }, [accountUserId])
@@ -830,17 +843,17 @@ function TelegramSettings() {
     setMessage(null)
     setError(null)
     try {
-      await saveTelegramSettings({ accountUserId, ...(botToken.trim() ? { botToken: botToken.trim() } : {}), chatId: chatId.trim() })
-      setBotToken('')
+      await saveWhatsAppSettings({ accountUserId, ...(accessToken.trim() ? { accessToken: accessToken.trim() } : {}), phoneNumberId: phoneNumberId.trim(), recipientNumber: recipientNumber.trim(), templateName: templateName.trim(), languageCode: languageCode.trim() })
+      setAccessToken('')
       setConfigured(true)
-      setMessage(t('Telegram settings saved.'))
+      setMessage(t('WhatsApp settings saved.'))
       await loadAccounts()
     } catch (err) {
-      setError(err instanceof ApiError && err.code === 'telegram_encryption_not_configured'
-        ? t('Telegram encryption is not configured on the API.')
-        : err instanceof ApiError && err.code === 'bot_token_required'
-          ? t('Enter the bot token to configure Telegram for the first time.')
-          : t('Telegram settings could not be saved.'))
+      setError(err instanceof ApiError && err.code === 'whatsapp_encryption_not_configured'
+        ? t('WhatsApp encryption is not configured on the API.')
+        : err instanceof ApiError && err.code === 'access_token_required'
+          ? t('Enter the access token to configure WhatsApp for the first time.')
+          : t('WhatsApp settings could not be saved.'))
     } finally {
       setSaving(false)
     }
@@ -851,33 +864,113 @@ function TelegramSettings() {
     setMessage(null)
     setError(null)
     try {
-      await testTelegramSettings(accountUserId)
-      setMessage(t('Telegram test message sent.'))
+      await testWhatsAppSettings(accountUserId)
+      setMessage(t('WhatsApp accepted the test message.'))
     } catch (err) {
-      setError(err instanceof ApiError && err.code === 'telegram_not_configured'
-        ? t('Save Telegram settings before sending a test.')
-        : err instanceof ApiError && err.code === 'telegram_rejected'
-          ? t('Telegram rejected the test message. Check the bot token and chat ID.')
-          : t('Could not connect to Telegram. Please try again.'))
+      setError(err instanceof ApiError && err.code === 'whatsapp_not_configured'
+        ? t('Save WhatsApp settings before sending a test.')
+        : err instanceof ApiError && err.code === 'whatsapp_rejected'
+          ? t('WhatsApp rejected the test message. Check the token, sender, recipient, and template.')
+          : t('Could not connect to WhatsApp. Please try again.'))
     } finally {
       setTesting(false)
     }
   }
 
   return <section className="max-w-2xl rounded-xl border border-slate-200 bg-white p-5">
-    <h2 className="font-semibold">{t('Telegram API settings')}</h2>
-    <p className="mt-1 text-sm text-slate-500">{t('Each dashboard account has its own Telegram bot and recipient. Only the platform administrator can change them.')}</p>
-    {loading ? <p className="mt-5 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{t('Loading Telegram accounts...')}</p> : accounts.length === 0 ? <p className="mt-5 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{t('No dashboard accounts available.')}</p> : <form onSubmit={save} className="mt-5 space-y-4">
-      <div><label htmlFor="telegram-account" className="mb-1.5 block text-sm font-medium">{t('Dashboard account')}</label><select id="telegram-account" value={accountUserId} onChange={(event) => setAccountUserId(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5">{accounts.map((account) => <option key={account.id} value={account.id}>{account.username}</option>)}</select></div>
-      <div><label htmlFor="telegram-bot-token" className="mb-1.5 block text-sm font-medium">{t('Bot token')}</label><input id="telegram-bot-token" type="password" autoComplete="new-password" value={botToken} onChange={(event) => setBotToken(event.target.value)} placeholder={configured ? t('Saved securely. Leave blank to keep the current token.') : '123456:ABC-DEF...'} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /><p className="mt-1 text-xs text-slate-400">{t('The token is encrypted before it is stored and is never shown again.')}</p></div>
-      <div><label htmlFor="telegram-chat-id" className="mb-1.5 block text-sm font-medium">{t('Recipient chat ID')}</label><input id="telegram-chat-id" required value={chatId} onChange={(event) => setChatId(event.target.value)} placeholder={t('For example, 123456789 or a group ID')} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div>
-      <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{configured ? t('Telegram is configured for this dashboard account and its stores.') : t('Telegram is not configured yet for this account.')}</p>
+    <h2 className="font-semibold">{t('WhatsApp API settings')}</h2>
+    <p className="mt-1 text-sm text-slate-500">{t('Each dashboard account has its own WhatsApp Cloud API sender, recipient, and approved document template. Only the platform administrator can change them.')}</p>
+    {loading ? <p className="mt-5 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{t('Loading WhatsApp accounts...')}</p> : accounts.length === 0 ? <p className="mt-5 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{t('No dashboard accounts available.')}</p> : <form onSubmit={save} className="mt-5 space-y-4">
+      <div><label htmlFor="whatsapp-account" className="mb-1.5 block text-sm font-medium">{t('Dashboard account')}</label><select id="whatsapp-account" value={accountUserId} onChange={(event) => setAccountUserId(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5">{accounts.map((account) => <option key={account.id} value={account.id}>{account.username}</option>)}</select></div>
+      <div><label htmlFor="whatsapp-access-token" className="mb-1.5 block text-sm font-medium">{t('Access token')}</label><input id="whatsapp-access-token" type="password" autoComplete="new-password" value={accessToken} onChange={(event) => setAccessToken(event.target.value)} placeholder={configured ? t('Saved securely. Leave blank to keep the current token.') : t('Meta system user access token')} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /><p className="mt-1 text-xs text-slate-400">{t('The token is encrypted before it is stored and is never shown again.')}</p></div>
+      <div><label htmlFor="whatsapp-phone-id" className="mb-1.5 block text-sm font-medium">{t('Phone number ID')}</label><input id="whatsapp-phone-id" required inputMode="numeric" value={phoneNumberId} onChange={(event) => setPhoneNumberId(event.target.value)} placeholder="123456789012345" className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div>
+      <div><label htmlFor="whatsapp-recipient" className="mb-1.5 block text-sm font-medium">{t('Recipient phone number')}</label><input id="whatsapp-recipient" required inputMode="tel" value={recipientNumber} onChange={(event) => setRecipientNumber(event.target.value)} placeholder={t('Country code and number, digits only; for example 60123456789')} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div>
+      <div className="grid gap-3 sm:grid-cols-2"><div><label htmlFor="whatsapp-template" className="mb-1.5 block text-sm font-medium">{t('Approved document template name')}</label><input id="whatsapp-template" required value={templateName} onChange={(event) => setTemplateName(event.target.value)} placeholder="order_report_document" className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div><div><label htmlFor="whatsapp-language" className="mb-1.5 block text-sm font-medium">{t('Template language code')}</label><input id="whatsapp-language" required value={languageCode} onChange={(event) => setLanguageCode(event.target.value)} placeholder="en" className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div></div>
+      <p className="text-xs text-slate-500">{t('The approved template must have a document header and no variables. Test sends a sample PDF using the same template.')}</p>
+      <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{configured ? t('WhatsApp is configured for this dashboard account and its stores.') : t('WhatsApp is not configured yet for this account.')}</p>
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {message && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</p>}
-      <div className="flex flex-wrap gap-2"><button type="submit" disabled={saving || !chatId.trim()} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{saving ? t('Saving...') : t('Save Telegram settings')}</button>{configured && <button type="button" onClick={() => void sendTest()} disabled={testing} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 disabled:opacity-50">{testing ? t('Sending test...') : t('Send test message')}</button>}</div>
+      <div className="flex flex-wrap gap-2"><button type="submit" disabled={saving || !phoneNumberId.trim() || !recipientNumber.trim() || !templateName.trim() || !languageCode.trim()} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{saving ? t('Saving...') : t('Save WhatsApp settings')}</button>{configured && <button type="button" onClick={() => void sendTest()} disabled={testing} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 disabled:opacity-50">{testing ? t('Sending test...') : t('Send test message')}</button>}</div>
     </form>
     }
+    {accountUserId && <KitchenAutoSettings key={accountUserId} accountUserId={accountUserId} />}
   </section>
+}
+
+function KitchenAutoSettings({ accountUserId }: { accountUserId: string }) {
+  const { t, language } = useLanguage()
+  const [mode, setMode] = useState<'off' | 'periods' | 'all'>('off')
+  const [lunchTime, setLunchTime] = useState('08:05')
+  const [dinnerTime, setDinnerTime] = useState('14:05')
+  const [allTime, setAllTime] = useState('14:05')
+  const [reportLanguage, setReportLanguage] = useState<'en' | 'zh' | 'ms'>('ms')
+  const [effectiveDate, setEffectiveDate] = useState<string | null>(null)
+  const [deliveries, setDeliveries] = useState<KitchenAutoDelivery[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [retryingId, setRetryingId] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void getKitchenAutoSchedule(accountUserId).then(({ schedule, deliveries: recent }) => {
+      if (!active) return
+      setMode(schedule.mode)
+      setLunchTime(schedule.lunchTime ?? '08:05')
+      setDinnerTime(schedule.dinnerTime ?? '14:05')
+      setAllTime(schedule.allTime ?? '14:05')
+      setReportLanguage(schedule.language)
+      setEffectiveDate(schedule.effectiveDate)
+      setDeliveries(recent)
+    }).catch(() => { if (active) setError(t('Kitchen auto-send settings could not be loaded.')) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [accountUserId])
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    setSaving(true); setMessage(null); setError(null)
+    try {
+      const { schedule } = await saveKitchenAutoSchedule({ accountUserId, mode, lunchTime: lunchTime || null, dinnerTime: dinnerTime || null, allTime: allTime || null, language: reportLanguage })
+      setEffectiveDate(schedule.effectiveDate)
+      setMessage(t('Kitchen auto-send schedule saved.'))
+    } catch {
+      setError(t('Kitchen auto-send schedule could not be saved.'))
+    } finally { setSaving(false) }
+  }
+
+  async function retry(delivery: KitchenAutoDelivery) {
+    if (!window.confirm(t('Check whether the report already arrived before retrying. Retry may send a second copy.'))) return
+    setRetryingId(delivery.id); setMessage(null); setError(null)
+    try {
+      const { delivery: result } = await retryKitchenAutoDelivery(accountUserId, delivery.id)
+      setDeliveries((current) => current.map((item) => item.id === result.id ? result : item))
+      if (result.status === 'sent') setMessage(t('WhatsApp accepted the kitchen report.'))
+      else setError(t('Kitchen report retry failed. Check the WhatsApp configuration and report status.'))
+    } catch { setError(t('Kitchen report retry failed. Check the WhatsApp configuration and report status.')) }
+    finally { setRetryingId(null) }
+  }
+
+  const periodLabel = (period: string) => period === 'lunch' ? t('Lunch') : period === 'dinner' ? t('Dinner') : t('All day')
+  const statusLabel = (delivery: KitchenAutoDelivery) => delivery.status === 'sent' ? t('Accepted by WhatsApp') : delivery.status === 'skipped' ? t('No orders; skipped') : delivery.status === 'sending' ? t('Submitting') : `${t('Failed')}${delivery.errorCategory ? ` (${delivery.errorCategory})` : ''}`
+  return <div className="mt-8 border-t border-slate-200 pt-6">
+    <h3 className="font-semibold">{t('Automatic kitchen report')}</h3>
+    <p className="mt-1 text-sm text-slate-500">{t('One PDF combines all stores owned by this dashboard account. Times use Malaysia time. Manual kitchen sending remains available.')}</p>
+    {loading ? <p className="mt-4 text-sm text-slate-500">{t('Loading...')}</p> : <form onSubmit={save} className="mt-4 space-y-4">
+      <div><label htmlFor="kitchen-auto-mode" className="mb-1.5 block text-sm font-medium">{t('Send schedule')}</label><select id="kitchen-auto-mode" value={mode} onChange={(event) => setMode(event.target.value as typeof mode)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5"><option value="off">{t('Off')}</option><option value="periods">{t('Separate lunch and dinner reports')}</option><option value="all">{t('One all-day report')}</option></select></div>
+      {mode === 'periods' && <div className="grid gap-3 sm:grid-cols-2"><div><label htmlFor="kitchen-lunch-time" className="mb-1.5 block text-sm font-medium">{t('Lunch report time')}</label><input id="kitchen-lunch-time" type="time" required value={lunchTime} onChange={(event) => setLunchTime(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div><div><label htmlFor="kitchen-dinner-time" className="mb-1.5 block text-sm font-medium">{t('Dinner report time')}</label><input id="kitchen-dinner-time" type="time" required value={dinnerTime} onChange={(event) => setDinnerTime(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div></div>}
+      {mode === 'periods' && <p className="text-xs text-amber-700">{t('Orders without a known period appear only in the all-day report. Review historical orders separately when using two reports.')}</p>}
+      {mode === 'all' && <div><label htmlFor="kitchen-all-time" className="mb-1.5 block text-sm font-medium">{t('All-day report time')}</label><input id="kitchen-all-time" type="time" required value={allTime} onChange={(event) => setAllTime(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div>}
+      <div><label htmlFor="kitchen-auto-language" className="mb-1.5 block text-sm font-medium">{t('PDF language')}</label><select id="kitchen-auto-language" value={reportLanguage} onChange={(event) => setReportLanguage(event.target.value as typeof reportLanguage)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5"><option value="ms">Bahasa Melayu</option><option value="zh">中文</option><option value="en">English</option></select></div>
+      {mode !== 'off' && effectiveDate && <p className="text-xs text-slate-500">{t('Schedule starts on {date}.', { date: effectiveDate })}</p>}
+      <p className="text-xs text-slate-500">{t('A saved schedule starts the next Malaysia calendar day. Each scheduled report is submitted once; no orders means no message.')}</p>
+      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{message}</p>}
+      <button type="submit" disabled={saving} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{saving ? t('Saving...') : t('Save kitchen schedule')}</button>
+    </form>}
+    {deliveries.length > 0 && <div className="mt-6"><h4 className="text-sm font-semibold">{t('Recent automatic kitchen reports')}</h4><ul className="mt-2 space-y-1 text-sm text-slate-600">{deliveries.map((delivery) => <li key={delivery.id} className="flex flex-wrap items-center gap-2">{delivery.reportDate} · {periodLabel(delivery.period)} · {statusLabel(delivery)}{delivery.status === 'sent' ? ` · ${delivery.orderCount} ${language === 'zh' ? '单' : 'orders'}` : ''}{delivery.status === 'failed' && <button type="button" disabled={retryingId !== null} onClick={() => void retry(delivery)} className="text-xs font-medium text-amber-700 hover:text-amber-900 disabled:opacity-50">{retryingId === delivery.id ? t('Sending...') : t('Retry')}</button>}</li>)}</ul></div>}
+  </div>
 }
 
 function Users({ users, onCreated }: { users: DashboardUser[]; onCreated: () => Promise<void> }) {

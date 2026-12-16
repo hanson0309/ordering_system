@@ -141,6 +141,40 @@ export const accountTelegramSettings = sqliteTable('account_telegram_settings', 
     .default(sql`(unixepoch())`),
 })
 
+export const accountWhatsappSettings = sqliteTable('account_whatsapp_settings', {
+  accountUserId: text('account_user_id').primaryKey().references(() => users.id),
+  value: text('value').notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' })
+    .notNull()
+    .default(sql`(unixepoch())`),
+})
+
+export const accountKitchenSchedules = sqliteTable('account_kitchen_schedules', {
+  accountUserId: text('account_user_id').primaryKey().references(() => users.id),
+  mode: text('mode', { enum: ['off', 'periods', 'all'] }).notNull().default('off'),
+  lunchTime: text('lunch_time'),
+  dinnerTime: text('dinner_time'),
+  allTime: text('all_time'),
+  language: text('language', { enum: ['en', 'zh', 'ms'] }).notNull().default('ms'),
+  effectiveDate: text('effective_date').notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+})
+
+export const accountKitchenDeliveries = sqliteTable('account_kitchen_deliveries', {
+  id: text('id').primaryKey(),
+  accountUserId: text('account_user_id').notNull().references(() => users.id),
+  reportDate: text('report_date').notNull(),
+  period: text('period', { enum: ['lunch', 'dinner', 'all'] }).notNull(),
+  status: text('status', { enum: ['sending', 'sent', 'failed', 'skipped'] }).notNull(),
+  errorCategory: text('error_category'),
+  orderCount: integer('order_count').notNull().default(0),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+}, (table) => [
+  uniqueIndex('account_kitchen_deliveries_slot_unique').on(table.accountUserId, table.reportDate, table.period),
+  index('account_kitchen_deliveries_account_date_idx').on(table.accountUserId, table.reportDate),
+])
+
 // Server-side sessions. The cookie only ever carries an opaque random token;
 // the DB stores a hash of it plus the currently authorized tenant context.
 // activeTenantId is set only after a membership check (login / org switch)

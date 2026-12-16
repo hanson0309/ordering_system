@@ -48,4 +48,4 @@ crons = ["*/5 * * * *"]
 
 # Secrets (set via `wrangler secret put <NAME>` — never committed):
 #   SESSION_SIGNING_SECRET            - signs/verifies session cookies
-#   TELEGRAM_SETTINGS_ENCRYPTION_KEY  - encrypts per-account Telegram bot tokens
+#   WHATSAPP_SETTINGS_ENCRYPTION_KEY  - encrypts per-account WhatsApp Cloud API credentials

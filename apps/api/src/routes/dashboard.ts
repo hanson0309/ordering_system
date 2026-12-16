@@ -7,7 +7,9 @@ import { hashPassword } from '../auth/password'
 import { createDb } from '../db/client'
 import { chunkRowsForParameterLimit } from '../db/batching'
 import {
-  accountTelegramSettings,
+  accountWhatsappSettings,
+  accountKitchenSchedules,
+  accountKitchenDeliveries,
   auditLogs,
   branches,
   categories,
@@ -29,7 +31,8 @@ import {
 import { newId } from '../lib/id'
 import { scoped } from '../repositories/scoped'
 import { loadOrderPdfFont, renderOrderPdf } from '../services/order-pdf'
-import { renderPendingOrderList, sendOrderListNow, sendTelegramTestMessage, TelegramError } from '../services/notifications'
+import { renderPendingOrderList, sendOrderListNow, sendWhatsappTestMessage, WhatsappError } from '../services/notifications'
+import { malaysiaKitchenClock, retryKitchenAutoDelivery } from '../services/kitchen-auto-send'
 import { decryptSecret, encryptSecret } from '../services/secret-crypto'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
 import { parseMalaysiaCutoff } from '../services/scheduled-meals'
@@ -692,8 +695,8 @@ dashboardRoutes.post('/orders/order-list/send-now', requireRole('admin'), async 
     if (orderCount === 0) return c.json({ error: 'no_pending_orders' }, 409)
     return c.json({ sent: true, orderCount })
   } catch (error) {
-    if (error instanceof TelegramError) {
-      const status = error.code === 'telegram_not_configured' ? 503 : 502
+    if (error instanceof WhatsappError) {
+      const status = error.code === 'whatsapp_not_configured' ? 503 : 502
       return c.json({ error: error.code }, status)
     }
     console.error('Manual order list send failed', error)
@@ -1250,17 +1253,17 @@ dashboardRoutes.patch('/settings', requireRole('admin'), async (c) => {
   return c.json({ settings: settingsData, tenant: { name, slug } })
 })
 
-dashboardRoutes.get('/telegram-accounts', requirePlatformAdmin, async (c) => {
+dashboardRoutes.get('/whatsapp-accounts', requirePlatformAdmin, async (c) => {
   const rows = await createDb(c.env)
-    .select({ id: users.id, username: users.username, configured: accountTelegramSettings.accountUserId })
+    .select({ id: users.id, username: users.username, configured: accountWhatsappSettings.accountUserId })
     .from(users)
-    .leftJoin(accountTelegramSettings, eq(accountTelegramSettings.accountUserId, users.id))
+    .leftJoin(accountWhatsappSettings, eq(accountWhatsappSettings.accountUserId, users.id))
     .where(eq(users.isPlatformAdmin, false))
     .orderBy(asc(users.username))
   return c.json({ accounts: rows.map((row) => ({ id: row.id, username: row.username, configured: Boolean(row.configured) })) })
 })
 
-async function resolveTelegramAccount(c: DashboardContext, accountUserId: string | undefined) {
+async function resolveWhatsappAccount(c: DashboardContext, accountUserId: string | undefined) {
   if (!accountUserId) return null
   const [account] = await createDb(c.env)
     .select({ id: users.id })
@@ -1270,66 +1273,113 @@ async function resolveTelegramAccount(c: DashboardContext, accountUserId: string
   return account ?? null
 }
 
-dashboardRoutes.get('/telegram-settings', requirePlatformAdmin, async (c) => {
+dashboardRoutes.get('/whatsapp-settings', requirePlatformAdmin, async (c) => {
   const accountUserId = c.req.query('accountUserId')
-  if (!(await resolveTelegramAccount(c, accountUserId))) return c.json({ error: 'account_not_found' }, 404)
+  if (!(await resolveWhatsappAccount(c, accountUserId))) return c.json({ error: 'account_not_found' }, 404)
   const [setting] = await createDb(c.env)
-    .select({ value: accountTelegramSettings.value })
-    .from(accountTelegramSettings)
-    .where(eq(accountTelegramSettings.accountUserId, accountUserId!))
+    .select({ value: accountWhatsappSettings.value })
+    .from(accountWhatsappSettings)
+    .where(eq(accountWhatsappSettings.accountUserId, accountUserId!))
     .limit(1)
-  if (!setting) return c.json({ configured: false, chatId: '' })
-  const encryptionKey = c.env.TELEGRAM_SETTINGS_ENCRYPTION_KEY
-  if (!encryptionKey) return c.json({ error: 'telegram_encryption_not_configured' }, 503)
+  if (!setting) return c.json({ configured: false, phoneNumberId: '', recipientNumber: '', templateName: '', languageCode: 'en' })
+  const encryptionKey = c.env.WHATSAPP_SETTINGS_ENCRYPTION_KEY
+  if (!encryptionKey) return c.json({ error: 'whatsapp_encryption_not_configured' }, 503)
   try {
-    const config = JSON.parse(await decryptSecret(setting.value, encryptionKey)) as { chatId?: string }
-    return c.json({ configured: Boolean(config.chatId), chatId: config.chatId ?? '' })
+    const config = JSON.parse(await decryptSecret(setting.value, encryptionKey)) as { accessToken?: string; phoneNumberId?: string; recipientNumber?: string; templateName?: string; languageCode?: string }
+    return c.json({ configured: Boolean(config.accessToken && config.phoneNumberId && config.recipientNumber && config.templateName && config.languageCode), phoneNumberId: config.phoneNumberId ?? '', recipientNumber: config.recipientNumber ?? '', templateName: config.templateName ?? '', languageCode: config.languageCode ?? 'en' })
   } catch {
-    return c.json({ error: 'telegram_settings_unreadable' }, 503)
+    return c.json({ error: 'whatsapp_settings_unreadable' }, 503)
   }
 })
 
-const telegramSettingsSchema = z.object({
+const whatsappSettingsSchema = z.object({
   accountUserId: z.string().min(1),
-  botToken: z.string().trim().min(1).max(500).optional(),
-  chatId: z.string().trim().min(1).max(200),
+  accessToken: z.string().trim().min(1).max(2048).optional(),
+  phoneNumberId: z.string().regex(/^\d{5,30}$/),
+  recipientNumber: z.string().regex(/^\d{8,15}$/),
+  templateName: z.string().regex(/^[a-z0-9_]{1,512}$/),
+  languageCode: z.string().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/),
 })
 
-dashboardRoutes.put('/telegram-settings', requirePlatformAdmin, async (c) => {
-  const parsed = telegramSettingsSchema.safeParse(await c.req.json().catch(() => null))
+dashboardRoutes.put('/whatsapp-settings', requirePlatformAdmin, async (c) => {
+  const parsed = whatsappSettingsSchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
-  if (!(await resolveTelegramAccount(c, parsed.data.accountUserId))) return c.json({ error: 'account_not_found' }, 404)
-  const encryptionKey = c.env.TELEGRAM_SETTINGS_ENCRYPTION_KEY
-  if (!encryptionKey) return c.json({ error: 'telegram_encryption_not_configured' }, 503)
+  if (!(await resolveWhatsappAccount(c, parsed.data.accountUserId))) return c.json({ error: 'account_not_found' }, 404)
+  const encryptionKey = c.env.WHATSAPP_SETTINGS_ENCRYPTION_KEY
+  if (!encryptionKey) return c.json({ error: 'whatsapp_encryption_not_configured' }, 503)
 
   const db = createDb(c.env)
-  const [existing] = await db.select({ value: accountTelegramSettings.value }).from(accountTelegramSettings).where(eq(accountTelegramSettings.accountUserId, parsed.data.accountUserId)).limit(1)
-  let botToken = parsed.data.botToken
-  if (!botToken && existing) {
+  const [existing] = await db.select({ value: accountWhatsappSettings.value }).from(accountWhatsappSettings).where(eq(accountWhatsappSettings.accountUserId, parsed.data.accountUserId)).limit(1)
+  let accessToken = parsed.data.accessToken
+  if (!accessToken && existing) {
     try {
-      const current = JSON.parse(await decryptSecret(existing.value, encryptionKey)) as { botToken?: string }
-      botToken = current.botToken
+      const current = JSON.parse(await decryptSecret(existing.value, encryptionKey)) as { accessToken?: string }
+      accessToken = current.accessToken
     } catch {
-      return c.json({ error: 'telegram_settings_unreadable' }, 503)
+      return c.json({ error: 'whatsapp_settings_unreadable' }, 503)
     }
   }
-  if (!botToken) return c.json({ error: 'bot_token_required' }, 400)
+  if (!accessToken) return c.json({ error: 'access_token_required' }, 400)
 
-  const encrypted = await encryptSecret(JSON.stringify({ botToken, chatId: parsed.data.chatId }), encryptionKey)
-  await db.insert(accountTelegramSettings).values({ accountUserId: parsed.data.accountUserId, value: encrypted, updatedAt: new Date() })
-    .onConflictDoUpdate({ target: accountTelegramSettings.accountUserId, set: { value: encrypted, updatedAt: new Date() } })
-  return c.json({ configured: true, chatId: parsed.data.chatId })
+  const encrypted = await encryptSecret(JSON.stringify({ accessToken, phoneNumberId: parsed.data.phoneNumberId, recipientNumber: parsed.data.recipientNumber, templateName: parsed.data.templateName, languageCode: parsed.data.languageCode }), encryptionKey)
+  await db.insert(accountWhatsappSettings).values({ accountUserId: parsed.data.accountUserId, value: encrypted, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: accountWhatsappSettings.accountUserId, set: { value: encrypted, updatedAt: new Date() } })
+  return c.json({ configured: true, phoneNumberId: parsed.data.phoneNumberId, recipientNumber: parsed.data.recipientNumber, templateName: parsed.data.templateName, languageCode: parsed.data.languageCode })
 })
 
-dashboardRoutes.post('/telegram-settings/test', requirePlatformAdmin, async (c) => {
+dashboardRoutes.post('/whatsapp-settings/test', requirePlatformAdmin, async (c) => {
   const parsed = z.object({ accountUserId: z.string().min(1) }).safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
-  if (!(await resolveTelegramAccount(c, parsed.data.accountUserId))) return c.json({ error: 'account_not_found' }, 404)
+  if (!(await resolveWhatsappAccount(c, parsed.data.accountUserId))) return c.json({ error: 'account_not_found' }, 404)
   try {
-    await sendTelegramTestMessage(c.env, createDb(c.env), parsed.data.accountUserId)
+    await sendWhatsappTestMessage(c.env, createDb(c.env), parsed.data.accountUserId)
     return c.json({ sent: true })
   } catch (error) {
-    if (error instanceof TelegramError) return c.json({ error: error.code }, error.code === 'telegram_not_configured' ? 400 : 502)
+    if (error instanceof WhatsappError) return c.json({ error: error.code }, error.code === 'whatsapp_not_configured' ? 400 : 502)
     throw error
   }
+})
+
+dashboardRoutes.get('/whatsapp-kitchen-schedule', requirePlatformAdmin, async (c) => {
+  const accountUserId = c.req.query('accountUserId')
+  if (!(await resolveWhatsappAccount(c, accountUserId))) return c.json({ error: 'account_not_found' }, 404)
+  const db = createDb(c.env)
+  const [[schedule], deliveries] = await Promise.all([
+    db.select().from(accountKitchenSchedules).where(eq(accountKitchenSchedules.accountUserId, accountUserId!)).limit(1),
+    db.select({ id: accountKitchenDeliveries.id, reportDate: accountKitchenDeliveries.reportDate, period: accountKitchenDeliveries.period, status: accountKitchenDeliveries.status, errorCategory: accountKitchenDeliveries.errorCategory, orderCount: accountKitchenDeliveries.orderCount })
+      .from(accountKitchenDeliveries).where(eq(accountKitchenDeliveries.accountUserId, accountUserId!))
+      .orderBy(desc(accountKitchenDeliveries.reportDate), desc(accountKitchenDeliveries.createdAt)).limit(10),
+  ])
+  return c.json({ schedule: schedule ? { mode: schedule.mode, lunchTime: schedule.lunchTime, dinnerTime: schedule.dinnerTime, allTime: schedule.allTime, language: schedule.language, effectiveDate: schedule.effectiveDate } : { mode: 'off', lunchTime: null, dinnerTime: null, allTime: null, language: 'ms', effectiveDate: null }, deliveries })
+})
+
+const kitchenScheduleSchema = z.object({
+  accountUserId: z.string().min(1),
+  mode: z.enum(['off', 'periods', 'all']),
+  lunchTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+  dinnerTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+  allTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+  language: z.enum(['en', 'zh', 'ms']),
+}).refine((value) => value.mode === 'off' || value.mode === 'all' && !!value.allTime || value.mode === 'periods' && !!value.lunchTime && !!value.dinnerTime)
+
+dashboardRoutes.put('/whatsapp-kitchen-schedule', requirePlatformAdmin, async (c) => {
+  const parsed = kitchenScheduleSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
+  if (!(await resolveWhatsappAccount(c, parsed.data.accountUserId))) return c.json({ error: 'account_not_found' }, 404)
+  const effectiveDate = malaysiaKitchenClock().tomorrow
+  const { accountUserId, ...values } = parsed.data
+  const db = createDb(c.env)
+  await db.insert(accountKitchenSchedules).values({ accountUserId, ...values, effectiveDate, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: accountKitchenSchedules.accountUserId, set: { ...values, effectiveDate, updatedAt: new Date() } })
+  return c.json({ schedule: { ...values, effectiveDate } })
+})
+
+dashboardRoutes.post('/whatsapp-kitchen-deliveries/:deliveryId/retry', requirePlatformAdmin, async (c) => {
+  const parsed = z.object({ accountUserId: z.string().min(1) }).safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
+  if (!(await resolveWhatsappAccount(c, parsed.data.accountUserId))) return c.json({ error: 'account_not_found' }, 404)
+  const delivery = await retryKitchenAutoDelivery(c.env, parsed.data.accountUserId, c.req.param('deliveryId'))
+  if (delivery === null) return c.json({ error: 'not_found' }, 404)
+  if (delivery === false) return c.json({ error: 'not_retryable' }, 409)
+  return c.json({ delivery })
 })

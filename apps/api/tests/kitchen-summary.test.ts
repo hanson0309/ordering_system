@@ -81,7 +81,7 @@ describe('kitchen report and snapshots', () => {
     expect((await getKitchenReport(db(), tenant, { date, period: 'all' })).orderCount).toBe(0)
   })
 
-  it('uses the service date and meal period, excludes other tenants, and retains ambiguous legacy records', async () => {
+  it('uses the service date and meal period, excludes other tenants, and keeps ambiguous legacy records in all-day reports', async () => {
     const tenant = await createTenant('Kitchen legacy', 'kitchen-legacy')
     const other = await createTenant('Other kitchen', 'kitchen-other')
     const customer = await createCustomer(tenant)
@@ -95,10 +95,11 @@ describe('kitchen report and snapshots', () => {
       { id: newId('item'), tenantId: tenant, orderId: legacy, productNameSnapshot: 'Unknown', unitPriceSenSnapshot: 100, quantity: 1 },
     ])
     const report = await getKitchenReport(db(), tenant, { date, period: 'lunch' })
-    expect(report.lines.map((item) => item.productName)).toEqual(['Unknown'])
-    expect(report.lines[0].issues).toContain('unknown_period')
-    expect(report.lines[0].issues).toContain('legacy_date')
-    expect((await getKitchenReport(db(), tenant, { date, period: 'all' })).rows.find((r) => r.key === 'meal')?.dinner).toBe(2)
+    expect(report.lines).toEqual([])
+    expect((await getKitchenReport(db(), tenant, { date, period: 'dinner' })).lines.map((item) => item.productName)).toEqual(['Dinner'])
+    const allDay = await getKitchenReport(db(), tenant, { date, period: 'all' })
+    expect(allDay.rows.find((r) => r.key === 'meal')?.dinner).toBe(2)
+    expect(allDay.lines.find((item) => item.productName === 'Unknown')?.issues).toEqual(expect.arrayContaining(['unknown_period', 'legacy_date']))
   })
 
   it('classifies legacy UPM add-on snapshots that predate kitchen categories', async () => {

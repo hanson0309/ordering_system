@@ -127,6 +127,20 @@
       "when": 1797248400000,
       "tag": "0019_payment_receipt_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797292800000,
+      "tag": "0020_account_whatsapp_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797296400000,
+      "tag": "0021_account_kitchen_auto_send",
+      "breakpoints": true
     }
   ]
 }

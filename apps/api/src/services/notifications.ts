@@ -1,61 +1,79 @@
 import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm'
 import { createDb, type Db } from '../db/client'
-import { accountTelegramSettings, branches, customers, notificationJobs, orderItems, orders, regions, tenantSettings, tenants } from '../db/schema'
+import { accountWhatsappSettings, branches, customers, notificationJobs, orderItems, orders, regions, tenantSettings, tenants } from '../db/schema'
 import { loadOrderPdfFont, renderOrderListPdf } from './order-pdf'
 import { decryptSecret } from './secret-crypto'
 import type { Env } from '../types'
+import { PDFDocument, StandardFonts } from 'pdf-lib'
 
 const MALAYSIA_OFFSET_MS = 8 * 60 * 60 * 1000
 
-export class TelegramError extends Error {
-  constructor(public readonly code: 'telegram_not_configured' | 'telegram_unreachable' | 'telegram_rejected') {
+export class WhatsappError extends Error {
+  constructor(public readonly code: 'whatsapp_not_configured' | 'whatsapp_unreachable' | 'whatsapp_rejected') {
     super(code)
   }
 }
 
-async function getTelegramCredentials(env: Env, db: Db, accountUserId: string | null) {
-  if (!accountUserId || !env.TELEGRAM_SETTINGS_ENCRYPTION_KEY) throw new TelegramError('telegram_not_configured')
-  const [saved] = await db.select({ value: accountTelegramSettings.value }).from(accountTelegramSettings).where(eq(accountTelegramSettings.accountUserId, accountUserId)).limit(1)
-  if (!saved) throw new TelegramError('telegram_not_configured')
+type WhatsappCredentials = { accessToken: string; phoneNumberId: string; recipientNumber: string; templateName: string; languageCode: string }
+const GRAPH_API_VERSION = 'v24.0'
+
+async function getWhatsappCredentials(env: Env, db: Db, accountUserId: string | null): Promise<WhatsappCredentials> {
+  if (!accountUserId || !env.WHATSAPP_SETTINGS_ENCRYPTION_KEY) throw new WhatsappError('whatsapp_not_configured')
+  const [saved] = await db.select({ value: accountWhatsappSettings.value }).from(accountWhatsappSettings).where(eq(accountWhatsappSettings.accountUserId, accountUserId)).limit(1)
+  if (!saved) throw new WhatsappError('whatsapp_not_configured')
   try {
-    const config = JSON.parse(await decryptSecret(saved.value, env.TELEGRAM_SETTINGS_ENCRYPTION_KEY)) as { botToken?: string; chatId?: string }
-    if (config.botToken && config.chatId) return { botToken: config.botToken, chatId: config.chatId }
+    const config = JSON.parse(await decryptSecret(saved.value, env.WHATSAPP_SETTINGS_ENCRYPTION_KEY)) as Partial<WhatsappCredentials>
+    if (config.accessToken && config.phoneNumberId && config.recipientNumber && config.templateName && config.languageCode) return config as WhatsappCredentials
   } catch {
-    throw new TelegramError('telegram_not_configured')
+    throw new WhatsappError('whatsapp_not_configured')
   }
-  throw new TelegramError('telegram_not_configured')
+  throw new WhatsappError('whatsapp_not_configured')
 }
 
-export async function sendTelegramTestMessage(env: Env, db: Db, accountUserId: string) {
-  const credentials = await getTelegramCredentials(env, db, accountUserId)
+async function whatsappRequest(url: string, init: RequestInit): Promise<{ id?: string; messages?: { id: string }[] }> {
   let response: Response
   try {
-    response = await fetch(`https://api.telegram.org/bot${credentials.botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: credentials.chatId, text: 'Telegram connection test successful.' }),
-    })
+    response = await fetch(url, init)
   } catch {
-    throw new TelegramError('telegram_unreachable')
+    throw new WhatsappError('whatsapp_unreachable')
   }
-  const rawBody = await response.text().catch(() => '')
-  const payload = (() => { try { return JSON.parse(rawBody) as { ok?: boolean } } catch { return null } })()
-  if (!response.ok || payload?.ok === false) throw new TelegramError('telegram_rejected')
+  const payload = await response.json().catch(() => null) as { id?: string; messages?: { id: string }[]; error?: unknown } | null
+  if (!response.ok || payload?.error || !payload) throw new WhatsappError('whatsapp_rejected')
+  return payload
 }
 
-async function sendDocument(input: { pdf: Uint8Array; filename: string; botToken: string; chatId: string }) {
+async function sendDocument(input: { pdf: Uint8Array; filename: string } & WhatsappCredentials) {
+  const endpoint = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(input.phoneNumberId)}`
   const body = new FormData()
-  body.set('chat_id', input.chatId)
-  body.set('document', new File([input.pdf], input.filename, { type: 'application/pdf' }))
-  let response: Response
-  try {
-    response = await fetch(`https://api.telegram.org/bot${input.botToken}/sendDocument`, { method: 'POST', body })
-  } catch {
-    throw new TelegramError('telegram_unreachable')
-  }
-  const rawBody = await response.text().catch(() => '')
-  const payload = (() => { try { return JSON.parse(rawBody) as { ok?: boolean } } catch { return null } })()
-  if (!response.ok || payload?.ok === false) throw new TelegramError('telegram_rejected')
+  body.set('messaging_product', 'whatsapp')
+  body.set('file', new File([input.pdf], input.filename, { type: 'application/pdf' }))
+  const headers = { Authorization: `Bearer ${input.accessToken}` }
+  const uploaded = await whatsappRequest(`${endpoint}/media`, { method: 'POST', headers, body })
+  if (!uploaded.id) throw new WhatsappError('whatsapp_rejected')
+  const sent = await whatsappRequest(`${endpoint}/messages`, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      to: input.recipientNumber,
+      type: 'template',
+      template: {
+        name: input.templateName,
+        language: { code: input.languageCode },
+        components: [{ type: 'header', parameters: [{ type: 'document', document: { id: uploaded.id, filename: input.filename } }] }],
+      },
+    }),
+  })
+  if (!sent.messages?.[0]?.id) throw new WhatsappError('whatsapp_rejected')
+}
+
+export async function sendWhatsappTestMessage(env: Env, db: Db, accountUserId: string) {
+  const credentials = await getWhatsappCredentials(env, db, accountUserId)
+  const document = await PDFDocument.create()
+  const page = document.addPage([320, 180])
+  const font = await document.embedFont(StandardFonts.Helvetica)
+  page.drawText('WhatsApp connection test', { x: 24, y: 100, size: 16, font })
+  await sendDocument({ ...credentials, pdf: await document.save(), filename: 'whatsapp-test.pdf' })
 }
 
 function malaysiaDateParts(now = new Date()) {
@@ -92,8 +110,8 @@ async function sendTenantOrderList(env: Env, db: Db, setting: { tenantId: string
   for (const item of items) itemsByOrder.set(item.orderId, [...(itemsByOrder.get(item.orderId) ?? []), item])
   const fontBytes = await loadOrderPdfFont(env.DOCS_BUCKET)
   const pdf = await renderOrderListPdf({ organizationName: setting.organizationName, businessDate: parts.date, orders: rows.map((row) => ({ ...row, items: itemsByOrder.get(row.id) ?? [] })) }, { fontBytes })
-  const telegram = await getTelegramCredentials(env, db, setting.accountUserId)
-  await sendDocument({ ...telegram, pdf, filename: `order-list-${parts.date}.pdf` })
+  const whatsapp = await getWhatsappCredentials(env, db, setting.accountUserId)
+  await sendDocument({ ...whatsapp, pdf, filename: `order-list-${parts.date}.pdf` })
   const jobsUpdate = db.update(notificationJobs).set({ status: 'sent', lastAttemptAt: new Date(), nextRetryAt: null, errorCategory: null }).where(and(eq(notificationJobs.tenantId, setting.tenantId), inArray(notificationJobs.orderId, orderIds), or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled'))))
   if (force) {
     await db.batch([jobsUpdate])
@@ -180,7 +198,12 @@ export async function renderPendingOrderList(env: Env, tenantId: string, regionI
 export async function sendKitchenDocument(env: Env, tenantId: string, pdf: Uint8Array, filename: string) {
   const db = createDb(env)
   const [tenant] = await db.select({ accountUserId: tenants.accountUserId }).from(tenants).where(eq(tenants.id, tenantId)).limit(1)
-  const credentials = await getTelegramCredentials(env, db, tenant?.accountUserId ?? null)
+  const credentials = await getWhatsappCredentials(env, db, tenant?.accountUserId ?? null)
+  await sendDocument({ ...credentials, pdf, filename })
+}
+
+export async function sendAccountKitchenDocument(env: Env, accountUserId: string, pdf: Uint8Array, filename: string) {
+  const credentials = await getWhatsappCredentials(env, createDb(env), accountUserId)
   await sendDocument({ ...credentials, pdf, filename })
 }
 
@@ -189,7 +212,7 @@ export async function processDueNotifications(env: Env, limit = 10) {
   const settings = await db.select({ tenantId: tenantSettings.tenantId, accountUserId: tenants.accountUserId, sendTime: tenantSettings.orderListSendTime, lastSentDate: tenantSettings.orderListLastSentDate, organizationName: tenants.name }).from(tenantSettings).innerJoin(tenants, eq(tenants.id, tenantSettings.tenantId)).where(isNotNull(tenantSettings.orderListSendTime)).limit(limit)
   for (const setting of settings) {
     try { await sendTenantOrderList(env, db, setting, new Date()) } catch (error) {
-      if (error instanceof TelegramError && error.code === 'telegram_not_configured') {
+      if (error instanceof WhatsappError) {
         await db.update(notificationJobs).set({ errorCategory: error.code }).where(and(eq(notificationJobs.tenantId, setting.tenantId), or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled'))))
       }
       console.error(error)

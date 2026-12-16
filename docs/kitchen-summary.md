@@ -1,8 +1,8 @@
-# Kitchen preparation summary — phase 1
+# Kitchen preparation summary
 
 ## Use
 
-In Dashboard → Orders, expand **Kitchen preparation / 备餐汇总**. Select the Malaysia service date, morning/lunch or afternoon/dinner (or all day), region and optional store. The initial region follows the dashboard selector. Owners/admins can send the report through their account's existing Telegram configuration; staff and above can download the PDF; viewers can preview.
+In Dashboard → Orders, expand **Kitchen preparation / 备餐汇总**. Select the Malaysia service date, morning/lunch or afternoon/dinner (or all day), region and optional store. The initial region follows the dashboard selector. Owners/admins can send the report through their account's WhatsApp Cloud API configuration; staff and above can download the PDF; viewers can preview.
 
 In the product catalog, assign each product a **Kitchen category** and classify each add-on option. Scheduled meals default to `meal`. Unknown ordinary products/options remain visibly unclassified; names are never guessed. Historical unclassified lines require manual review. Changing the catalog does not reclassify past orders.
 
@@ -14,7 +14,7 @@ In the product catalog, assign each product a **Kitchen category** and classify 
 - Actual add-on quantity = selected quantity per product × purchased product quantity. Large/small rice selections together cannot exceed one per meal.
 - Ordinary items inherit the branch delivery period or the single unambiguous scheduled period in the order. A mixed-period order without a fixed branch period leaves ordinary items unassigned.
 - Legacy scheduled meals use their stored service date and period. Legacy ordinary items use the Malaysia-local creation date; branch-period fallback is flagged for review. No destructive backfill and no catalog-name heuristics.
-- Unknown periods appear in an explicit unassigned column even when one period is selected. They contribute to the labelled total including unassigned items, never silently to morning/afternoon. Unclassified products do not increase the known meal count, so the report warns that it may be incomplete.
+- Unknown periods appear in the all-day report's explicit unassigned section. They are excluded from separate lunch and dinner reports so one order cannot appear in both. Review the all-day report for historical orders with missing periods. Unclassified products do not increase the known meal count, so the report warns that it may be incomplete.
 - Summaries, remarks and review details use the same snapshot data as PDF generation.
 
 ## PDF layout
@@ -31,14 +31,22 @@ Free/paid grouping uses the saved per-option price, never today's catalog price.
 
 Filters are checked against the authenticated tenant, including the region/store relationship. A SHA-256 revision covers report data and scope, excluding generation time. A changed preview returns `409 report_changed` before download/send. PDF and preview responses are not cached. Explicit repeated manual sends produce another complete report. None of these operations changes an order or its notification job.
 
-The PDF uses the existing R2 font `system/fonts/Deng.ttf`. A missing font returns `503 pdf_font_not_configured` instead of corrupting Chinese names. Telegram credentials remain encrypted and account-scoped. No automatic report delivery is enabled by this feature.
+The PDF uses the existing R2 font `system/fonts/Deng.ttf`. A missing font returns `503 pdf_font_not_configured` instead of corrupting Chinese names. WhatsApp credentials are encrypted and account-scoped.
+
+## Automatic delivery
+
+The platform administrator selects a dashboard account under **Organization settings → WhatsApp API settings** and chooses **Off**, **Separate lunch and dinner reports**, or **One all-day report**. Each enabled slot has its own Malaysia-time send time. The PDF language is selectable. A saved schedule takes effect on the next Malaysia calendar day; the default is Off. The five-minute Worker cron submits at most one PDF per account, date and slot.
+
+An automatic PDF combines all active stores owned by the selected account. Empty reports are recorded as skipped without sending a message. Recent records show sending, accepted, skipped or failed. A failed record can be retried manually from the same settings panel after checking whether the recipient already received it. A process interruption can leave a record in sending; check Meta and Worker logs before taking further action. A successful API response means Meta accepted the message request, not that the handset received it. Manual kitchen reports remain available from **Orders → Kitchen preparation** for the currently selected store.
+
+Automatic kitchen reports use the same account-specific WhatsApp recipient and approved document template as manual reports and order lists. Configure and test the WhatsApp integration before enabling a schedule.
 
 ## Rollout
 
 1. Run the API tests and API/store/dashboard builds.
-2. Verify the target D1 environment and apply additive migration `0018_kitchen_summary.sql` before deploying the API (new queries reference the new columns).
-3. Deploy API, then Pages. Retain the existing Chinese font and Telegram encryption key.
+2. Verify the target D1 environment and apply migrations through `0021_account_kitchen_auto_send.sql` before deploying the API (new queries reference the new tables and columns).
+3. Deploy API, then Pages. Retain the existing Chinese font and configure the WhatsApp encryption key.
 4. Classify existing products and add-on options in the catalog. Historical unknowns remain flagged; do not treat them as a complete kitchen count.
 5. Check a small set of known orders against the preview and downloaded PDF before manually sending.
 
-Production migration/deployment is a separate rollout action. Morning/afternoon automatic schedules and persisted report-delivery history are phase 2.
+Production migration/deployment is a separate rollout action.

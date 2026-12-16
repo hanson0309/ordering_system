@@ -209,26 +209,56 @@ export function getOrganizations() {
   return request<{ organizations: Organization[]; activeTenantId: string | null; isPlatformAdmin: boolean }>('/me/organizations')
 }
 
-export interface TelegramAccount {
+export interface WhatsAppAccount {
   id: string
   username: string
   configured: boolean
 }
 
-export function getTelegramAccounts() {
-  return request<{ accounts: TelegramAccount[] }>('/dashboard/telegram-accounts')
+export function getWhatsAppAccounts() {
+  return request<{ accounts: WhatsAppAccount[] }>('/dashboard/whatsapp-accounts')
 }
 
-export function getTelegramSettings(accountUserId: string) {
-  return request<{ configured: boolean; chatId: string }>(`/dashboard/telegram-settings?accountUserId=${encodeURIComponent(accountUserId)}`)
+export function getWhatsAppSettings(accountUserId: string) {
+  return request<{ configured: boolean; phoneNumberId: string; recipientNumber: string; templateName: string; languageCode: string }>(`/dashboard/whatsapp-settings?accountUserId=${encodeURIComponent(accountUserId)}`)
 }
 
-export function saveTelegramSettings(input: { accountUserId: string; botToken?: string; chatId: string }) {
-  return request<{ configured: boolean; chatId: string }>('/dashboard/telegram-settings', { method: 'PUT', body: JSON.stringify(input) })
+export function saveWhatsAppSettings(input: { accountUserId: string; accessToken?: string; phoneNumberId: string; recipientNumber: string; templateName: string; languageCode: string }) {
+  return request<{ configured: boolean; phoneNumberId: string; recipientNumber: string; templateName: string; languageCode: string }>('/dashboard/whatsapp-settings', { method: 'PUT', body: JSON.stringify(input) })
 }
 
-export function testTelegramSettings(accountUserId: string) {
-  return request<{ sent: true }>('/dashboard/telegram-settings/test', { method: 'POST', body: JSON.stringify({ accountUserId }) })
+export function testWhatsAppSettings(accountUserId: string) {
+  return request<{ sent: true }>('/dashboard/whatsapp-settings/test', { method: 'POST', body: JSON.stringify({ accountUserId }) })
+}
+
+export interface KitchenAutoSchedule {
+  mode: 'off' | 'periods' | 'all'
+  lunchTime: string | null
+  dinnerTime: string | null
+  allTime: string | null
+  language: 'en' | 'zh' | 'ms'
+  effectiveDate: string | null
+}
+
+export interface KitchenAutoDelivery {
+  id: string
+  reportDate: string
+  period: 'lunch' | 'dinner' | 'all'
+  status: 'sending' | 'sent' | 'failed' | 'skipped'
+  errorCategory: string | null
+  orderCount: number
+}
+
+export function getKitchenAutoSchedule(accountUserId: string) {
+  return request<{ schedule: KitchenAutoSchedule; deliveries: KitchenAutoDelivery[] }>(`/dashboard/whatsapp-kitchen-schedule?accountUserId=${encodeURIComponent(accountUserId)}`)
+}
+
+export function saveKitchenAutoSchedule(input: Omit<KitchenAutoSchedule, 'effectiveDate'> & { accountUserId: string }) {
+  return request<{ schedule: KitchenAutoSchedule }>('/dashboard/whatsapp-kitchen-schedule', { method: 'PUT', body: JSON.stringify(input) })
+}
+
+export function retryKitchenAutoDelivery(accountUserId: string, deliveryId: string) {
+  return request<{ delivery: KitchenAutoDelivery }>(`/dashboard/whatsapp-kitchen-deliveries/${encodeURIComponent(deliveryId)}/retry`, { method: 'POST', body: JSON.stringify({ accountUserId }) })
 }
 
 export function getDashboardUsers() {

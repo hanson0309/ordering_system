@@ -30,9 +30,9 @@ export default function KitchenSummaryPanel({ regions, branches, initialRegionId
     const code = error instanceof ApiError ? error.code : ''
     if (code === 'report_changed') return tx('订单已有变化，请刷新汇总后再操作。', 'Orders changed. Refresh the report and try again.')
     if (code === 'pdf_font_not_configured') return tx('PDF 中文字体尚未配置，请联系管理员。', 'The PDF font is not configured. Contact the administrator.')
-    if (code === 'telegram_not_configured') return tx('当前账号未配置 Telegram，请联系平台管理员。', 'Telegram is not configured for this account.')
-    if (code === 'telegram_rejected') return tx('Telegram 拒绝发送，请检查当前账号的机器人和接收人设置。', 'Telegram rejected delivery. Check this account’s bot and recipient.')
-    if (code === 'telegram_unreachable') return tx('暂时无法连接 Telegram。请先检查是否已收到报告，再决定是否重试。', 'Telegram could not be reached. Check whether the report arrived before retrying.')
+    if (code === 'whatsapp_not_configured') return tx('当前账号未配置 WhatsApp，请联系平台管理员。', 'WhatsApp is not configured for this account.')
+    if (code === 'whatsapp_rejected') return tx('WhatsApp 拒绝发送，请检查当前账号的号码 ID、模板和接收人设置。', 'WhatsApp rejected delivery. Check this account’s phone number ID, template, and recipient.')
+    if (code === 'whatsapp_unreachable') return tx('暂时无法连接 WhatsApp。请先检查是否已收到报告，再决定是否重试。', 'WhatsApp could not be reached. Check whether the report arrived before retrying.')
     if (code === 'no_orders') return tx('当前范围没有可发送的订单。', 'There are no orders in this report.')
     if (code === 'invalid_input') return tx('请选择有效日期和统计范围。', 'Choose a valid date and scope.')
     return tx('操作失败，请刷新后重试。', 'The request failed. Refresh and try again.')
@@ -51,7 +51,7 @@ export default function KitchenSummaryPanel({ regions, branches, initialRegionId
 
   async function act(action: 'download' | 'send') {
     if (!report || busy || loading) return
-    if (action === 'send' && !window.confirm(tx('将当前完整备餐汇总发送到本账号的 Telegram？重复发送会再收到一份完整报告。', 'Send this complete kitchen report to this account’s Telegram? Repeating sends another complete copy.'))) return
+    if (action === 'send' && !window.confirm(tx('将当前完整备餐汇总发送到本账号的 WhatsApp？重复发送会再收到一份完整报告。', 'Send this complete kitchen report to this account’s WhatsApp? Repeating sends another complete copy.'))) return
     setBusy(action); setError(null); setMessage(null)
     try {
       if (action === 'download') {
@@ -63,7 +63,7 @@ export default function KitchenSummaryPanel({ regions, branches, initialRegionId
         window.setTimeout(() => URL.revokeObjectURL(url), 1000)
       } else {
         await sendKitchenSummary(report, reportLanguage)
-        setMessage(tx('备餐汇总已发送到 Telegram。', 'Kitchen report sent to Telegram.'))
+        setMessage(tx('WhatsApp 已接收备餐汇总。', 'WhatsApp accepted the kitchen report.'))
       }
     } catch (error) { setError(explain(error)) } finally { setBusy(null) }
   }
@@ -90,7 +90,7 @@ export default function KitchenSummaryPanel({ regions, branches, initialRegionId
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={loading || !!busy} onClick={() => setRefresh(refresh + 1)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50">{tx('刷新汇总', 'Refresh')}</button>
         {canDownload && <button type="button" disabled={!report || loading || !!busy} onClick={() => void act('download')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50">{busy === 'download' ? tx('生成中…', 'Generating…') : tx('下载 PDF', 'Download PDF')}</button>}
-        {canSend && <button type="button" disabled={!report?.lines.length || loading || !!busy} onClick={() => void act('send')} className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{busy === 'send' ? tx('发送中…', 'Sending…') : tx('发送备餐汇总到 Telegram', 'Send kitchen report to Telegram')}</button>}
+        {canSend && <button type="button" disabled={!report?.lines.length || loading || !!busy} onClick={() => void act('send')} className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{busy === 'send' ? tx('发送中…', 'Sending…') : tx('发送备餐汇总到 WhatsApp', 'Send kitchen report to WhatsApp')}</button>}
       </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{message}</p>}

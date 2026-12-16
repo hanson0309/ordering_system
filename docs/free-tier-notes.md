@@ -18,9 +18,9 @@ Check current limits immediately before production deployment:
 - https://developers.cloudflare.com/r2/pricing/
 - https://developers.cloudflare.com/changelog/2026-02-04-queues-free-plan
 
-## Telegram notifications
+## WhatsApp notifications
 
-Telegram delivery uses the Bot API directly from the Cloudflare Worker. There is no Oracle VM, WhatsApp session, QR pairing flow, or separate notification server. The application stores orders before creating notification jobs, so a Telegram outage does not lose orders.
+WhatsApp delivery uses Meta's Cloud API directly from the Cloudflare Worker. There is no Oracle VM, QR pairing flow, or separate notification server. The application stores orders before sending notification jobs, so an API outage does not lose orders. Meta may charge for template messages; check current pricing before enabling production delivery.
 
 ## Usage controls
 

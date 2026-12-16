@@ -22,7 +22,7 @@ npm run dev:dashboard
 
 The local API uses Wrangler's D1 and R2 emulators. Both frontends proxy `/api` to `http://127.0.0.1:8787`.
 
-To use the Telegram settings page locally, add `TELEGRAM_SETTINGS_ENCRYPTION_KEY` to `apps/api/.dev.vars` (this file is git-ignored). Use a random value of at least 32 bytes. In Dashboard → Organization settings, the platform administrator selects a dashboard account and saves that account's bot token and chat ID. Credentials are encrypted before being saved in D1; every tenant/store owned by the same dashboard account uses that account's configuration.
+To use the WhatsApp settings page locally, add `WHATSAPP_SETTINGS_ENCRYPTION_KEY` to `apps/api/.dev.vars` (this file is git-ignored). Use a random value of at least 32 bytes. In Dashboard → Organization settings, the platform administrator selects a dashboard account and saves its Cloud API configuration. Credentials are encrypted before being saved in D1; every tenant/store owned by the same dashboard account uses that account's configuration.
 
 The customer ordering link is `http://127.0.0.1:5175/upm`.
 The seller dashboard link is `http://127.0.0.1:5174/dashboard`.
@@ -47,27 +47,37 @@ Never use a client-supplied `tenant_id` for authorization. The active tenant com
 
 ## Secrets
 
-Set production secrets with Wrangler. Never commit them, `.dev.vars`, Telegram bot tokens, or R2 credentials:
+Set production secrets with Wrangler. Never commit them, `.dev.vars`, WhatsApp access tokens, or R2 credentials:
 
 ```powershell
 $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 $bytes = New-Object byte[] 32
 $rng.GetBytes($bytes)
 $key = [Convert]::ToBase64String($bytes)
-$key | npx wrangler secret put TELEGRAM_SETTINGS_ENCRYPTION_KEY --env production
+$key | npx wrangler secret put WHATSAPP_SETTINGS_ENCRYPTION_KEY --env production
 $rng.Dispose()
 Remove-Variable key, bytes, rng
 ```
 
-After setting this secret and applying database migrations, the platform administrator can select each dashboard account and enter its bot token and recipient chat ID in Dashboard → Organization settings. Save the settings separately for every account that needs Telegram delivery. The bot token is encrypted with AES-GCM before it is stored in D1; the encryption key must remain stable or the saved token can no longer be decrypted. The old global Telegram setting is removed by migration and is not inherited. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` Worker secrets are no longer used; do not configure them as a fallback.
+After setting this secret and applying database migrations, the platform administrator configures each dashboard account in Dashboard → Organization settings:
 
-`TELEGRAM_BOT_TOKEN` is issued by BotFather. Start a chat with the bot to get a numeric user/chat ID. The Worker calls Telegram's HTTPS Bot API directly; no VM or private server is required.
+1. In Meta Business, set up a WhatsApp Business account and Cloud API sending number. Copy its **Phone number ID**.
+2. Create a system user access token with the permissions needed to send WhatsApp messages and manage media. Save it in the **Access token** field. Use a durable token for production.
+3. Create and get approval for a message template with a **document header** and no body/button variables. The header receives the uploaded PDF. Enter the exact template name and language code, such as `en` for a generic English template. Use a template category approved for the report's purpose.
+4. Enter the recipient number with country code and digits only, such as `60123456789`. Ensure the recipient has opted in to these reports. In a test/development Meta account, add the recipient as an allowed test number.
+5. Save, then send the sample PDF test from the dashboard. Repeat for each account that needs delivery.
+
+The access token is encrypted with AES-GCM before storage. Keep the encryption key stable. Existing Telegram credentials are not migrated or used, and old Telegram Worker secrets are ignored.
 
 ## Notifications
 
-Orders are written together with a `pending` notification job. A scheduled Worker checks due jobs every five minutes. The job loads the private PDF using its own `tenant_id` and sends it to the Telegram chat configured for that tenant's owning dashboard account. Multiple stores under one dashboard account share that account's bot and chat; different accounts remain isolated.
+Orders are written together with a `pending` notification job. A scheduled Worker checks due jobs every five minutes. The job renders the private PDF using its own `tenant_id`, uploads it to the account's WhatsApp Cloud API number, and sends the approved document template to that account's configured recipient. Multiple stores under one dashboard account share that account's configuration; different accounts remain isolated. Manual order-list and kitchen-report sends use the same delivery path.
 
-Telegram failures are classified, recorded in `notification_attempts`, and retried up to five times. Staff can request a retry from the dashboard after a failed job. A sent job is not automatically sent again.
+For automatic kitchen reports, a platform administrator selects an account in **Organization settings → WhatsApp API settings** and saves **Separate lunch and dinner reports** with independent send times, **One all-day report** with one send time, or **Off**. Times use Malaysia time; a saved plan takes effect the next Malaysia calendar day. The report combines all active stores belonging to the selected account. The five-minute cron creates one delivery record per date and selected period. If there are no matching orders, it records `skipped` and sends nothing. Orders without a known period appear only in an all-day report, so review historical ambiguous orders separately when using two period reports. The individual store's manual kitchen send remains available.
+
+The settings panel shows recent kitchen delivery records. For a failed send, first check whether Meta or the recipient already received the PDF, then use **Retry** if needed. A record left in `sending` after an interruption is not automatically retried because Meta may have received the request. Investigate it in Worker and Meta logs before any manual send.
+
+WhatsApp failures are classified as missing configuration, unreachable API, or rejected request. Pending scheduled jobs remain pending when delivery fails. Staff can request a retry from the dashboard after a failed job. A sent job is not automatically sent again. A successful Cloud API response means Meta accepted the message request; final delivery to the handset is not verified by this application.
 
 To trigger the scheduled handler locally:
 
@@ -87,9 +97,9 @@ Pending, confirmed, and preparing orders are never cleaned automatically. Branch
 
 1. If the storefront is down, check `/api/health` and the Wrangler deployment logs.
 2. If orders work but notifications fail, inspect the dashboard notification status before touching orders.
-3. Verify the Telegram bot token, chat ID, and that the recipient has started the bot.
+3. Verify the WhatsApp access token, phone number ID, recipient, and approved document template.
 4. Do not delete a pending or failed job to clear an incident; preserve the audit trail.
-5. If Telegram reports missing configuration, save the bot token and chat ID for the tenant's owning dashboard account; if it reports an invalid recipient, correct that account's chat ID and retry only the intended jobs.
+5. If WhatsApp reports missing configuration, save settings for the tenant's owning dashboard account. If Meta rejects a request, check the Meta WhatsApp Manager diagnostic details, correct the account's settings or template, and retry only the intended jobs.
 6. If a tenant isolation test fails, stop deployment and inspect the scoped query before changing frontend filters.
 
 ## Backups and recovery

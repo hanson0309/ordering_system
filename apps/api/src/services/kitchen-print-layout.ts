@@ -63,7 +63,7 @@ export function prepareKitchenPrintPeriod(lines: KitchenLine[]) {
   }
   const rows = summarizeKitchenLines(lines)
   return {
-    mealCount: rows.find((row) => row.key === 'meal')!.total,
+    mealCount: rows.find((row) => row.key === 'meal')?.total ?? 0,
     orderCount: new Set(lines.map((line) => line.orderId)).size,
     issueCount: lines.filter((line) => line.issues.length > 0).length,
     rows,

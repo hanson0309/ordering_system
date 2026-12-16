@@ -3,7 +3,7 @@ export interface Env {
   DOCS_BUCKET: R2Bucket
   ENVIRONMENT: string
   PUBLIC_TENANT_SLUG?: string
-  TELEGRAM_SETTINGS_ENCRYPTION_KEY?: string
+  WHATSAPP_SETTINGS_ENCRYPTION_KEY?: string
 }
 
 export interface AuthContext {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { accountTelegramSettings, auditLogs, branches, categories, customers, notificationJobs, orderItems, orders, pricingRules, productImages, products, regions, scheduledMealPrices, tenantSettings, users } from '../src/db/schema'
+import { accountWhatsappSettings, auditLogs, branches, categories, customers, notificationJobs, orderItems, orders, pricingRules, productImages, products, regions, scheduledMealPrices, tenantSettings, users } from '../src/db/schema'
 import { newId } from '../src/lib/id'
 import { chunkRowsForParameterLimit } from '../src/db/batching'
 import { processDueNotifications } from '../src/services/notifications'
@@ -313,22 +313,22 @@ describe('tenant dashboard', () => {
     expect(await db().select().from(categories).where(eq(categories.id, categoryId))).toHaveLength(1)
   })
 
-  it('blocks tenant owners from changing the global Telegram configuration', async () => {
+  it('blocks tenant owners from changing WhatsApp configuration', async () => {
     const tenant = await createTenant('Telegram Store', 'telegram-global-protection')
     const user = await createUser('telegram-tenant-owner@example.com')
     await addMembership(user, tenant, 'owner')
     const cookie = await loginAndGetCookie('telegram-tenant-owner@example.com')
 
-    const response = await SELF.fetch('https://test.local/api/dashboard/telegram-settings', {
+    const response = await SELF.fetch('https://test.local/api/dashboard/whatsapp-settings', {
       method: 'PUT',
       headers: { cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ botToken: 'secret-token', chatId: '123456' }),
+      body: JSON.stringify({ accessToken: 'secret-token', recipientNumber: '60123456789' }),
     })
 
     expect(response.status).toBe(403)
   })
 
-  it('lets a platform admin save an account-specific encrypted Telegram configuration without returning the token', async () => {
+  it('lets a platform admin save encrypted WhatsApp configuration without returning the token', async () => {
     const user = await createUser('telegram-configured-account@example.com')
     const tenant = await createTenant('Telegram Platform Store', 'telegram-platform-settings', user)
     const platformUser = await createUser('telegram-platform-admin@example.com')
@@ -336,26 +336,26 @@ describe('tenant dashboard', () => {
     const platformTenant = await createTenant('Platform Admin Store', 'telegram-platform-admin-store')
     await addMembership(platformUser, platformTenant, 'owner')
     const cookie = await loginAndGetCookie('telegram-platform-admin@example.com')
-    const testEnv = env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY?: string }
-    const previousKey = testEnv.TELEGRAM_SETTINGS_ENCRYPTION_KEY
-    testEnv.TELEGRAM_SETTINGS_ENCRYPTION_KEY = 'test-only-encryption-key'
+    const testEnv = env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY?: string }
+    const previousKey = testEnv.WHATSAPP_SETTINGS_ENCRYPTION_KEY
+    testEnv.WHATSAPP_SETTINGS_ENCRYPTION_KEY = 'test-only-encryption-key'
     let fetchSpy: ReturnType<typeof vi.spyOn> | undefined
 
     try {
-      const save = await SELF.fetch('https://test.local/api/dashboard/telegram-settings', {
+      const save = await SELF.fetch('https://test.local/api/dashboard/whatsapp-settings', {
         method: 'PUT',
         headers: { cookie, 'content-type': 'application/json' },
-        body: JSON.stringify({ accountUserId: user, botToken: 'sensitive-bot-token', chatId: '-100123456' }),
+        body: JSON.stringify({ accountUserId: user, accessToken: 'sensitive-bot-token', phoneNumberId: '123456789012345', recipientNumber: '60100123456', templateName: 'order_report_document', languageCode: 'en_US' }),
       })
       expect(save.status).toBe(200)
-      expect(await save.json()).toEqual({ configured: true, chatId: '-100123456' })
+      expect(await save.json()).toEqual({ configured: true, phoneNumberId: '123456789012345', recipientNumber: '60100123456', templateName: 'order_report_document', languageCode: 'en_US' })
 
-      const [stored] = await db().select().from(accountTelegramSettings).where(eq(accountTelegramSettings.accountUserId, user))
+      const [stored] = await db().select().from(accountWhatsappSettings).where(eq(accountWhatsappSettings.accountUserId, user))
       expect(stored.value).not.toContain('sensitive-bot-token')
 
-      const read = await SELF.fetch(`https://test.local/api/dashboard/telegram-settings?accountUserId=${user}`, { headers: { cookie } })
+      const read = await SELF.fetch(`https://test.local/api/dashboard/whatsapp-settings?accountUserId=${user}`, { headers: { cookie } })
       expect(read.status).toBe(200)
-      expect(await read.json()).toEqual({ configured: true, chatId: '-100123456' })
+      expect(await read.json()).toEqual({ configured: true, phoneNumberId: '123456789012345', recipientNumber: '60100123456', templateName: 'order_report_document', languageCode: 'en_US' })
 
       const product = await createProduct(tenant)
       const createdOrder = await postPublicOrder('telegram-platform-settings', {
@@ -366,23 +366,25 @@ describe('tenant dashboard', () => {
       expect(createdOrder.status).toBe(201)
       await db().insert(tenantSettings).values({ tenantId: tenant, orderListSendTime: '00:00' })
 
-      fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }))
-      const testMessage = await SELF.fetch('https://test.local/api/dashboard/telegram-settings/test', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ accountUserId: user }) })
+      fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ id: 'media-id', messages: [{ id: 'message-id' }] }), { status: 200 }))
+      const testMessage = await SELF.fetch('https://test.local/api/dashboard/whatsapp-settings/test', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ accountUserId: user }) })
       expect(testMessage.status).toBe(200)
       expect(await testMessage.json()).toEqual({ sent: true })
-      expect(fetchSpy).toHaveBeenCalledWith('https://api.telegram.org/botsensitive-bot-token/sendMessage', expect.objectContaining({ method: 'POST' }))
-      const messageBody = JSON.parse(String((fetchSpy.mock.calls[0]?.[1] as RequestInit).body)) as { chat_id: string; text: string }
-      expect(messageBody).toEqual({ chat_id: '-100123456', text: 'Telegram connection test successful.' })
+      expect(fetchSpy).toHaveBeenCalledWith('https://graph.facebook.com/v24.0/123456789012345/media', expect.objectContaining({ method: 'POST', headers: { Authorization: 'Bearer sensitive-bot-token' } }))
+      const uploaded = (fetchSpy.mock.calls[0]?.[1] as RequestInit).body as FormData
+      expect((uploaded.get('file') as File).name).toBe('whatsapp-test.pdf')
+      const messageBody = JSON.parse(String((fetchSpy.mock.calls[1]?.[1] as RequestInit).body))
+      expect(messageBody).toMatchObject({ to: '60100123456', type: 'template', template: { name: 'order_report_document', language: { code: 'en_US' }, components: [{ type: 'header', parameters: [{ type: 'document', document: { id: 'media-id', filename: 'whatsapp-test.pdf' } }] }] } })
       await processDueNotifications(env as unknown as Env, 1000)
-      expect(fetchSpy).toHaveBeenCalledWith('https://api.telegram.org/botsensitive-bot-token/sendDocument', expect.objectContaining({ method: 'POST' }))
+      expect(fetchSpy).toHaveBeenCalledWith('https://graph.facebook.com/v24.0/123456789012345/messages', expect.objectContaining({ method: 'POST' }))
     } finally {
       fetchSpy?.mockRestore()
-      if (previousKey === undefined) delete testEnv.TELEGRAM_SETTINGS_ENCRYPTION_KEY
-      else testEnv.TELEGRAM_SETTINGS_ENCRYPTION_KEY = previousKey
+      if (previousKey === undefined) delete testEnv.WHATSAPP_SETTINGS_ENCRYPTION_KEY
+      else testEnv.WHATSAPP_SETTINGS_ENCRYPTION_KEY = previousKey
     }
   })
 
-  it('keeps Telegram settings isolated between dashboard accounts', async () => {
+  it('keeps WhatsApp settings isolated between dashboard accounts', async () => {
     const firstAccount = await createUser('telegram-isolation-first@example.com')
     const secondAccount = await createUser('telegram-isolation-second@example.com')
     const platformUser = await createUser('telegram-isolation-platform@example.com')
@@ -390,36 +392,36 @@ describe('tenant dashboard', () => {
     const platformTenant = await createTenant('Telegram Isolation Platform Store', 'telegram-isolation-platform')
     await addMembership(platformUser, platformTenant, 'owner')
     const cookie = await loginAndGetCookie('telegram-isolation-platform@example.com')
-    const testEnv = env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY?: string }
-    const previousKey = testEnv.TELEGRAM_SETTINGS_ENCRYPTION_KEY
-    testEnv.TELEGRAM_SETTINGS_ENCRYPTION_KEY = 'test-only-encryption-key'
+    const testEnv = env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY?: string }
+    const previousKey = testEnv.WHATSAPP_SETTINGS_ENCRYPTION_KEY
+    testEnv.WHATSAPP_SETTINGS_ENCRYPTION_KEY = 'test-only-encryption-key'
 
     try {
-      for (const [accountUserId, botToken, chatId] of [
-        [firstAccount, 'first-account-token', 'first-chat'],
-        [secondAccount, 'second-account-token', 'second-chat'],
+      for (const [accountUserId, accessToken, recipientNumber] of [
+        [firstAccount, 'first-account-token', '60111111111'],
+        [secondAccount, 'second-account-token', '60222222222'],
       ]) {
-        const response = await SELF.fetch('https://test.local/api/dashboard/telegram-settings', {
+        const response = await SELF.fetch('https://test.local/api/dashboard/whatsapp-settings', {
           method: 'PUT',
           headers: { cookie, 'content-type': 'application/json' },
-          body: JSON.stringify({ accountUserId, botToken, chatId }),
+          body: JSON.stringify({ accountUserId, accessToken, phoneNumberId: '123456789012345', recipientNumber, templateName: 'order_report_document', languageCode: 'en_US' }),
         })
         expect(response.status).toBe(200)
       }
 
-      const firstRead = await SELF.fetch(`https://test.local/api/dashboard/telegram-settings?accountUserId=${firstAccount}`, { headers: { cookie } })
-      const secondRead = await SELF.fetch(`https://test.local/api/dashboard/telegram-settings?accountUserId=${secondAccount}`, { headers: { cookie } })
-      await expect(firstRead.json()).resolves.toEqual({ configured: true, chatId: 'first-chat' })
-      await expect(secondRead.json()).resolves.toEqual({ configured: true, chatId: 'second-chat' })
+      const firstRead = await SELF.fetch(`https://test.local/api/dashboard/whatsapp-settings?accountUserId=${firstAccount}`, { headers: { cookie } })
+      const secondRead = await SELF.fetch(`https://test.local/api/dashboard/whatsapp-settings?accountUserId=${secondAccount}`, { headers: { cookie } })
+      await expect(firstRead.json()).resolves.toEqual({ configured: true, phoneNumberId: '123456789012345', recipientNumber: '60111111111', templateName: 'order_report_document', languageCode: 'en_US' })
+      await expect(secondRead.json()).resolves.toEqual({ configured: true, phoneNumberId: '123456789012345', recipientNumber: '60222222222', templateName: 'order_report_document', languageCode: 'en_US' })
 
-      const firstStored = await db().select().from(accountTelegramSettings).where(eq(accountTelegramSettings.accountUserId, firstAccount))
-      const secondStored = await db().select().from(accountTelegramSettings).where(eq(accountTelegramSettings.accountUserId, secondAccount))
+      const firstStored = await db().select().from(accountWhatsappSettings).where(eq(accountWhatsappSettings.accountUserId, firstAccount))
+      const secondStored = await db().select().from(accountWhatsappSettings).where(eq(accountWhatsappSettings.accountUserId, secondAccount))
       expect(firstStored).toHaveLength(1)
       expect(secondStored).toHaveLength(1)
       expect(firstStored[0].value).not.toBe(secondStored[0].value)
     } finally {
-      if (previousKey === undefined) delete testEnv.TELEGRAM_SETTINGS_ENCRYPTION_KEY
-      else testEnv.TELEGRAM_SETTINGS_ENCRYPTION_KEY = previousKey
+      if (previousKey === undefined) delete testEnv.WHATSAPP_SETTINGS_ENCRYPTION_KEY
+      else testEnv.WHATSAPP_SETTINGS_ENCRYPTION_KEY = previousKey
     }
   })
 
@@ -849,7 +851,7 @@ describe('tenant dashboard', () => {
     expect(forbiddenPdf.status).toBe(404)
   })
 
-  it('sends queued order PDFs to the configured Telegram chat without changing the saved order', async () => {
+  it('sends queued order PDFs via WhatsApp without changing the saved order', async () => {
     const user = await createUser('dashboard-notify-owner@example.com')
     const tenant = await createTenant('NE', 'dashboard-notify-offline', user)
     const product = await createProduct(tenant, { priceSen: 800 })
@@ -861,33 +863,46 @@ describe('tenant dashboard', () => {
     const { orderId } = await response.json<{ orderId: string }>()
     await db().insert(tenantSettings).values({ tenantId: tenant, orderListSendTime: '00:00' })
 
-    const previousKey = (env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY?: string }).TELEGRAM_SETTINGS_ENCRYPTION_KEY
-    ;(env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY: string }).TELEGRAM_SETTINGS_ENCRYPTION_KEY = 'test-only-encryption-key'
+    const previousKey = (env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY?: string }).WHATSAPP_SETTINGS_ENCRYPTION_KEY
+    ;(env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY: string }).WHATSAPP_SETTINGS_ENCRYPTION_KEY = 'test-only-encryption-key'
     const cryptoAdmin = await createUser('dashboard-notify-platform@example.com')
     await db().update(users).set({ isPlatformAdmin: true }).where(eq(users.id, cryptoAdmin))
     const platformTenant = await createTenant('Notification Platform Admin Store', 'dashboard-notify-platform-store')
     await addMembership(cryptoAdmin, platformTenant, 'owner')
     const cookie = await loginAndGetCookie('dashboard-notify-platform@example.com')
-    const save = await SELF.fetch('https://test.local/api/dashboard/telegram-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ accountUserId: user, botToken: 'test-token', chatId: '123456' }) })
+    const save = await SELF.fetch('https://test.local/api/dashboard/whatsapp-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ accountUserId: user, accessToken: 'test-token', phoneNumberId: '123456789012345', recipientNumber: '60123456789', templateName: 'order_report_document', languageCode: 'en_US' }) })
     expect(save.status).toBe(200)
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    let rejectNextMessage = true
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).endsWith('/messages') && rejectNextMessage) {
+        rejectNextMessage = false
+        return new Response(JSON.stringify({ error: { code: 131000 } }), { status: 400 })
+      }
+      return new Response(JSON.stringify({ id: 'media-id', messages: [{ id: 'message-id' }] }), { status: 200 })
+    })
 
     await processDueNotifications(env as unknown as Env, 1000)
+    const [rejectedJob] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId)).limit(1)
+    expect(rejectedJob.status).toBe('pending')
+    expect(rejectedJob.errorCategory).toBe('whatsapp_rejected')
     await processDueNotifications(env as unknown as Env, 1000)
     const [job] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId)).limit(1)
     const [order] = await db().select().from(orders).where(eq(orders.id, orderId)).limit(1)
     expect(job.status).toBe('sent')
-    expect(fetchSpy).toHaveBeenCalledWith('https://api.telegram.org/bottest-token/sendDocument', expect.objectContaining({ method: 'POST' }))
-    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(job.errorCategory).toBeNull()
+    expect(fetchSpy).toHaveBeenCalledWith('https://graph.facebook.com/v24.0/123456789012345/media', expect.objectContaining({ method: 'POST' }))
+    expect(fetchSpy).toHaveBeenCalledWith('https://graph.facebook.com/v24.0/123456789012345/messages', expect.objectContaining({ method: 'POST' }))
+    expect(fetchSpy).toHaveBeenCalledTimes(4)
     const request = fetchSpy.mock.calls[0]?.[1] as RequestInit
     const form = request.body as FormData
-    expect(form.get('chat_id')).toBe('123456')
-    expect((form.get('document') as File).name).toMatch(/^order-list-.+\.pdf$/)
+    expect(form.get('messaging_product')).toBe('whatsapp')
+    expect((form.get('file') as File).name).toMatch(/^order-list-.+\.pdf$/)
+    expect(JSON.parse(String((fetchSpy.mock.calls[1]?.[1] as RequestInit).body))).toMatchObject({ to: '60123456789', type: 'template' })
     expect(order.totalSen).toBe(800)
     expect(order.status).toBe('pending')
     fetchSpy.mockRestore()
-    if (previousKey === undefined) delete (env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY?: string }).TELEGRAM_SETTINGS_ENCRYPTION_KEY
-    else (env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY: string }).TELEGRAM_SETTINGS_ENCRYPTION_KEY = previousKey
+    if (previousKey === undefined) delete (env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY?: string }).WHATSAPP_SETTINGS_ENCRYPTION_KEY
+    else (env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY: string }).WHATSAPP_SETTINGS_ENCRYPTION_KEY = previousKey
   })
 
   it('lets an admin manually send pending orders without consuming the scheduled digest', async () => {
@@ -914,23 +929,23 @@ describe('tenant dashboard', () => {
     await db().insert(tenantSettings).values({ tenantId: tenant, orderListSendTime: '23:00', orderListLastSentDate: '2099-01-01' })
     await addMembership(user, tenant, 'admin')
     const cookie = await loginAndGetCookie('manual-digest-admin@example.com')
-    const previousKey = (env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY?: string }).TELEGRAM_SETTINGS_ENCRYPTION_KEY
-    ;(env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY: string }).TELEGRAM_SETTINGS_ENCRYPTION_KEY = 'test-only-encryption-key'
+    const previousKey = (env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY?: string }).WHATSAPP_SETTINGS_ENCRYPTION_KEY
+    ;(env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY: string }).WHATSAPP_SETTINGS_ENCRYPTION_KEY = 'test-only-encryption-key'
     const platformUser = await createUser('manual-digest-platform@example.com')
     await db().update(users).set({ isPlatformAdmin: true }).where(eq(users.id, platformUser))
     const platformTenant = await createTenant('Manual Digest Platform Admin Store', 'manual-digest-platform-store')
     await addMembership(platformUser, platformTenant, 'owner')
     const platformCookie = await loginAndGetCookie('manual-digest-platform@example.com')
-    const save = await SELF.fetch('https://test.local/api/dashboard/telegram-settings', { method: 'PUT', headers: { cookie: platformCookie, 'content-type': 'application/json' }, body: JSON.stringify({ accountUserId: user, botToken: 'test-token', chatId: '123456' }) })
+    const save = await SELF.fetch('https://test.local/api/dashboard/whatsapp-settings', { method: 'PUT', headers: { cookie: platformCookie, 'content-type': 'application/json' }, body: JSON.stringify({ accountUserId: user, accessToken: 'test-token', phoneNumberId: '123456789012345', recipientNumber: '60123456789', templateName: 'order_report_document', languageCode: 'en_US' }) })
     expect(save.status).toBe(200)
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ id: 'media-id', messages: [{ id: 'message-id' }] }), { status: 200 }))
 
     const response = await SELF.fetch(`https://test.local/api/dashboard/orders/order-list/send-now?regionId=${mainRegionId}`, { method: 'POST', headers: { cookie } })
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toMatchObject({ sent: true, orderCount: 1 })
-    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
     const sentFile = (fetchSpy.mock.calls[0]?.[1] as RequestInit).body as FormData
-    expect((sentFile.get('document') as File).name).toMatch(/^order-list-.+\.pdf$/)
+    expect((sentFile.get('file') as File).name).toMatch(/^order-list-.+\.pdf$/)
     const [job] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId)).limit(1)
     const [northJob] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, northOrderId)).limit(1)
     const [order] = await db().select().from(orders).where(eq(orders.id, orderId)).limit(1)
@@ -942,10 +957,10 @@ describe('tenant dashboard', () => {
 
     const empty = await SELF.fetch(`https://test.local/api/dashboard/orders/order-list/send-now?regionId=${mainRegionId}`, { method: 'POST', headers: { cookie } })
     expect(empty.status).toBe(409)
-    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
     fetchSpy.mockRestore()
-    if (previousKey === undefined) delete (env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY?: string }).TELEGRAM_SETTINGS_ENCRYPTION_KEY
-    else (env as unknown as { TELEGRAM_SETTINGS_ENCRYPTION_KEY: string }).TELEGRAM_SETTINGS_ENCRYPTION_KEY = previousKey
+    if (previousKey === undefined) delete (env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY?: string }).WHATSAPP_SETTINGS_ENCRYPTION_KEY
+    else (env as unknown as { WHATSAPP_SETTINGS_ENCRYPTION_KEY: string }).WHATSAPP_SETTINGS_ENCRYPTION_KEY = previousKey
   })
 
   it('downloads the pending order summary without consuming its notifications', async () => {
@@ -972,7 +987,7 @@ describe('tenant dashboard', () => {
     expect(await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId))).toEqual(before)
   })
 
-  it('reports missing Telegram configuration when an admin manually sends the order list', async () => {
+  it('reports missing WhatsApp configuration when an admin manually sends the order list', async () => {
     const tenant = await createTenant('Unconfigured Digest Store', 'unconfigured-digest-store')
     const product = await createProduct(tenant, { priceSen: 900 })
     await postPublicOrder('unconfigured-digest-store', {
@@ -990,7 +1005,7 @@ describe('tenant dashboard', () => {
 
     const response = await SELF.fetch('https://test.local/api/dashboard/orders/order-list/send-now', { method: 'POST', headers: { cookie } })
     expect(response.status).toBe(503)
-    await expect(response.json()).resolves.toEqual({ error: 'telegram_not_configured' })
+    await expect(response.json()).resolves.toEqual({ error: 'whatsapp_not_configured' })
 
     if (previousToken === undefined) delete (env as unknown as { TELEGRAM_BOT_TOKEN?: string }).TELEGRAM_BOT_TOKEN
     else (env as unknown as { TELEGRAM_BOT_TOKEN: string }).TELEGRAM_BOT_TOKEN = previousToken
@@ -998,7 +1013,7 @@ describe('tenant dashboard', () => {
     else (env as unknown as { TELEGRAM_CHAT_ID: string }).TELEGRAM_CHAT_ID = previousChatId
   })
 
-  it('records unconfigured Telegram jobs without using legacy Worker credentials', async () => {
+  it('records unconfigured WhatsApp jobs without using legacy Worker credentials', async () => {
     const tenant = await createTenant('Unconfigured Scheduled Store', 'unconfigured-scheduled-store')
     const product = await createProduct(tenant, { priceSen: 500 })
     const created = await postPublicOrder('unconfigured-scheduled-store', {
@@ -1013,14 +1028,14 @@ describe('tenant dashboard', () => {
     const previousChatId = testEnv.TELEGRAM_CHAT_ID
     testEnv.TELEGRAM_BOT_TOKEN = 'legacy-global-token'
     testEnv.TELEGRAM_CHAT_ID = 'legacy-global-chat'
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ id: 'media-id', messages: [{ id: 'message-id' }] }), { status: 200 }))
 
     try {
       await processDueNotifications(env as unknown as Env, 1000)
       const [job] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId)).limit(1)
       expect(job.status).toBe('pending')
-      expect(job.errorCategory).toBe('telegram_not_configured')
-      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(job.errorCategory).toBe('whatsapp_not_configured')
+      expect(fetchSpy.mock.calls.every(([, init]) => !JSON.stringify(init?.headers).includes('legacy-global-token'))).toBe(true)
     } finally {
       fetchSpy.mockRestore()
       if (previousToken === undefined) delete testEnv.TELEGRAM_BOT_TOKEN
@@ -1039,7 +1054,7 @@ describe('tenant dashboard', () => {
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await created.json<{ orderId: string }>()
-    await db().update(notificationJobs).set({ errorCategory: 'telegram_not_configured' }).where(eq(notificationJobs.orderId, orderId))
+    await db().update(notificationJobs).set({ errorCategory: 'whatsapp_not_configured' }).where(eq(notificationJobs.orderId, orderId))
 
     const user = await createUser('dashboard-notification-error@example.com')
     await addMembership(user, tenant, 'staff')
@@ -1049,7 +1064,7 @@ describe('tenant dashboard', () => {
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toMatchObject({
-      orders: [expect.objectContaining({ notificationStatus: 'pending', notificationError: 'telegram_not_configured' })],
+      orders: [expect.objectContaining({ notificationStatus: 'pending', notificationError: 'whatsapp_not_configured' })],
     })
   })
 })

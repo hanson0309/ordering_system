@@ -5,7 +5,7 @@ import { createDb } from '../db/client'
 import { getKitchenReport, isKitchenDate, KitchenScopeError } from '../services/kitchen-summary'
 import { renderKitchenPdf } from '../services/kitchen-pdf'
 import { loadOrderPdfFont } from '../services/order-pdf'
-import { sendKitchenDocument, TelegramError } from '../services/notifications'
+import { sendKitchenDocument, WhatsappError } from '../services/notifications'
 import type { Env, AppVariables } from '../types'
 import type { KitchenReportLanguage } from '../../../../shared/kitchen'
 
@@ -49,7 +49,7 @@ async function serve(c: KitchenContext, action: 'preview' | 'pdf' | 'send') {
     return c.json({ sent: true, orderCount: report.orderCount, revision: report.revision })
   } catch (error) {
     if (error instanceof KitchenScopeError) return c.json({ error: 'not_found' }, 404)
-    if (error instanceof TelegramError) return c.json({ error: error.code }, error.code === 'telegram_not_configured' ? 503 : 502)
+    if (error instanceof WhatsappError) return c.json({ error: error.code }, error.code === 'whatsapp_not_configured' ? 503 : 502)
     throw error
   }
 }
