@@ -105,6 +105,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,
+    public cutoffAt?: string,
   ) {
     super(code)
   }
@@ -118,7 +119,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
   const body = await res.json().catch(() => null)
   if (!res.ok) {
-    throw new ApiError(res.status, (body as { error?: string } | null)?.error ?? 'unknown_error')
+    const error = body as { error?: string; cutoffAt?: string } | null
+    throw new ApiError(res.status, error?.error ?? 'unknown_error', error?.cutoffAt)
   }
   return body as T
 }

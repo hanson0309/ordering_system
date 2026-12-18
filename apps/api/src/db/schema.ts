@@ -109,6 +109,14 @@ export const branches = sqliteTable('branches', {
   uniqueIndex('branches_region_slug_unique').on(table.regionId, table.slug),
 ])
 
+export const branchAliases = sqliteTable('branch_aliases', {
+  regionId: text('region_id').notNull().references(() => regions.id),
+  slug: text('slug').notNull(),
+  branchId: text('branch_id').notNull().references(() => branches.id, { onDelete: 'cascade' }),
+}, (table) => [
+  uniqueIndex('branch_aliases_region_slug_unique').on(table.regionId, table.slug),
+])
+
 export const tenantSettings = sqliteTable('tenant_settings', {
   tenantId: text('tenant_id')
     .primaryKey()

@@ -2,7 +2,7 @@ import { createMiddleware } from 'hono/factory'
 import { getCookie } from 'hono/cookie'
 import { eq, and } from 'drizzle-orm'
 import { createDb } from '../db/client'
-import { branches, regions, sessions, users, memberships, tenants } from '../db/schema'
+import { branchAliases, branches, regions, sessions, users, memberships, tenants } from '../db/schema'
 import { hashSessionToken, SESSION_COOKIE_NAME } from './session'
 import type { Env, AppVariables } from '../types'
 
@@ -146,10 +146,16 @@ export const resolvePublicTenant = createMiddleware<{ Bindings: Env; Variables: 
     const [region] = await db.select({ id: regions.id, slug: regions.slug }).from(regions)
       .where(and(eq(regions.tenantId, tenant.id), eq(regions.slug, regionSlug))).limit(1)
     if (!region) return c.json({ error: 'not_found' }, 404)
-    const [branch] = await db.select({ id: branches.id, slug: branches.slug, name: branches.name, deliveryPeriod: branches.deliveryPeriod })
+    const [directBranch] = await db.select({ id: branches.id, slug: branches.slug, name: branches.name, deliveryPeriod: branches.deliveryPeriod })
       .from(branches)
       .where(and(eq(branches.regionId, region.id), eq(branches.slug, storeSlug)))
       .limit(1)
+    const [aliasedBranch] = directBranch ? [] : await db.select({ id: branches.id, slug: branches.slug, name: branches.name, deliveryPeriod: branches.deliveryPeriod })
+      .from(branchAliases)
+      .innerJoin(branches, and(eq(branches.id, branchAliases.branchId), eq(branches.tenantId, tenant.id)))
+      .where(and(eq(branchAliases.regionId, region.id), eq(branchAliases.slug, storeSlug)))
+      .limit(1)
+    const branch = directBranch ?? aliasedBranch
     if (!branch || !branch.slug) return c.json({ error: 'not_found' }, 404)
     c.set('publicBranch', { id: branch.id, slug: branch.slug, name: branch.name, regionSlug: region.slug, regionId: region.id, deliveryPeriod: branch.deliveryPeriod })
 

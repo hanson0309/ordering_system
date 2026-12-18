@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { branches, categories, products, regions, tenants } from '../../src/db/schema'
+import { branchAliases, branches, categories, products, regions, tenants } from '../../src/db/schema'
 import {
   db,
   createTenant,
@@ -36,6 +36,26 @@ describe('public storefront isolation', () => {
     expect((await response.json<{ products: { name: string }[] }>()).products.map(({ name }) => name)).toEqual(['PJ menu'])
     expect((await SELF.fetch('https://test.local/api/public/tuple-store/unknown/kk/products')).status).toBe(404)
     expect((await SELF.fetch('https://test.local/api/public/tuple-store/kk/products')).status).toBe(404)
+  })
+
+  it('routes both old period links to the unified store and keeps the merged branch out of the storefront', async () => {
+    const tenant = await createTenant('Unified Store', 'unified-store')
+    const regionId = `region_default_${tenant}`
+    const morning = await createBranch(tenant, 'K10', 'k10', false, regionId)
+    const evening = await createBranch(tenant, 'K10 Evening', 'k10-pm', false, regionId)
+    const meal = await createProduct(tenant, { name: 'Evening meal' })
+    await db().update(products).set({ branchId: morning }).where(eq(products.id, meal))
+    await db().delete(branches).where(eq(branches.id, evening))
+    await db().insert(branchAliases).values([
+      { regionId, slug: 'k10-am', branchId: morning },
+      { regionId, slug: 'k10-pm', branchId: morning },
+    ])
+
+    for (const slug of ['k10', 'k10-am', 'k10-pm']) {
+      const response = await SELF.fetch(`https://test.local/api/public/unified-store/main/${slug}/products`)
+      expect(response.status).toBe(200)
+      expect((await response.json<{ products: { name: string }[] }>()).products.map((item) => item.name)).toEqual(['Evening meal'])
+    }
   })
   it('does not serve the root or obsolete public API aliases', async () => {
     await createTenant('Root Store', 'root-store')

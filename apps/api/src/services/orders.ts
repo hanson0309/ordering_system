@@ -28,7 +28,9 @@ export interface CreateOrderInput {
   items: CreateOrderItemInput[]
 }
 
-export class OrderValidationError extends Error {}
+export class OrderValidationError extends Error {
+  constructor(message: string, public cutoffAt?: Date) { super(message) }
+}
 
 function generateOrderNumber(): string {
   return `ORD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
@@ -109,13 +111,14 @@ export async function createOrder(
     scheduleByItem.set(key, occurrence)
     scheduledOccurrences.push(occurrence)
   }
-  const scheduledPrices = branchId ? await resolveEffectiveProductPrices(db, tenantId, branchId, scheduledOccurrences, now) : []
+  const scheduledPrices = branchId ? await resolveEffectiveProductPrices(db, tenantId, branchId, scheduledOccurrences) : []
   const scheduledPriceByItem = new Map<string, typeof scheduledPrices[number]>()
   for (const [key, occurrence] of scheduleByItem) {
     const resolved = scheduledPrices.find((product) => product.id === occurrence.id && product.serviceDate === occurrence.serviceDate)
     if (resolved) scheduledPriceByItem.set(key, resolved)
   }
   for (const [key, product] of scheduleByItem) {
+    if (product.orderCutoffAt && now >= product.orderCutoffAt) throw new OrderValidationError('order_cutoff_passed', product.orderCutoffAt)
     if (!isScheduledMealOpen(product, now) || !scheduledPriceByItem.has(key)) throw new OrderValidationError('invalid_scheduled_product')
   }
 

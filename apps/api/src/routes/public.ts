@@ -33,7 +33,7 @@ publicRoutes.get('/', async (c) => {
   const paymentQrKey = qrBranch?.paymentQrKey ?? defaultBranch?.paymentQrKey ?? null
 
   return c.json({
-    name: tenant.name,
+    name: branch?.name ?? tenant.name,
     slug: tenant.slug,
     location: branch ? { slug: branch.slug, name: branch.name } : null,
     pricingRuleName: branchPricingRule?.name ?? null,
@@ -107,7 +107,7 @@ publicRoutes.get('/products', async (c) => {
   const datedRows = scheduledRows.filter((product) => !isWeeklyMeal(product) && product.serviceDate === malaysiaToday)
   const expandedWeeklyRows = branch ? weeklyRows.flatMap((product) => expandWeeklyProduct(product, malaysiaToday)) : []
   const scheduledProducts = branch
-    ? await resolveEffectiveProductPrices(db, tenant.id, branch.id, [...datedRows, ...expandedWeeklyRows], now)
+    ? await resolveEffectiveProductPrices(db, tenant.id, branch.id, [...datedRows, ...expandedWeeklyRows])
     : []
   return c.json({
     products: [
@@ -174,7 +174,7 @@ publicRoutes.post('/orders', async (c) => {
     )
   } catch (err) {
     if (err instanceof OrderValidationError) {
-      return c.json({ error: 'invalid_order' }, 400)
+      return c.json({ error: err.message === 'order_cutoff_passed' ? 'order_cutoff_passed' : 'invalid_order', cutoffAt: err.cutoffAt?.toISOString() }, 400)
     }
     throw err
   }

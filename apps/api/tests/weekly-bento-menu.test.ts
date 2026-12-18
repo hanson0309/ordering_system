@@ -17,7 +17,7 @@ import {
   resolveEffectiveProductPrices,
 } from '../src/services/scheduled-meals'
 import { createOrder as createPublicOrder } from '../src/services/orders'
-import { SELF, addMembership, createCustomer, createOrder, createProduct, createTenant, createUser, db, getPublic, loginAndGetCookie } from './helpers'
+import { SELF, addMembership, createCustomer, createOrder, createProduct, createTenant, createUser, db, getPublic, loginAndGetCookie, postPublicOrder } from './helpers'
 
 describe('weekly bento menu schema', () => {
   it('persists tenant pricing rules and a location assignment', async () => {
@@ -233,7 +233,7 @@ describe('scheduled meal pricing', () => {
       items: dates.map(serviceDate => ({ productId, quantity: 1, serviceDate })),
     }, branch.id, new Date(now))
 
-    await expect(orderFor('2026-12-18T08:00:00+08:00', '2026-12-18')).rejects.toThrow('invalid_scheduled_product')
+    await expect(orderFor('2026-12-18T08:00:00+08:00', '2026-12-18')).rejects.toThrow('order_cutoff_passed')
     await expect(orderFor('2026-12-17T23:59:59+08:00', '2027-01-01')).rejects.toThrow('invalid_scheduled_product')
     await expect(orderFor('2026-12-18T08:00:00+08:00', '2027-01-01')).resolves.toMatchObject({ totalSen: 850 })
     await expect(orderFor('2026-12-18T07:59:00+08:00', '2026-12-18')).resolves.toMatchObject({ totalSen: 850 })
@@ -244,6 +244,49 @@ describe('scheduled meal pricing', () => {
       { serviceDateSnapshot: '2026-12-25', preparationDateSnapshot: '2026-12-25' },
       { serviceDateSnapshot: '2027-01-01', preparationDateSnapshot: '2027-01-01' },
     ])
+  })
+
+  it('lists a meal after its cutoff but refuses a late order', async () => {
+    const tenantId = await createTenant('Visible closed meal', 'visible-closed-meal')
+    const productId = await createProduct(tenantId, { name: 'Today lunch' })
+    const [branch] = await db().select().from(branches).where(eq(branches.tenantId, tenantId)).limit(1)
+    const ruleId = newId('price-rule')
+    const today = getMalaysiaDate(new Date())
+    await db().insert(pricingRules).values({ id: ruleId, tenantId, name: 'Student' })
+    await db().update(branches).set({ pricingRuleId: ruleId }).where(eq(branches.id, branch.id))
+    await db().update(products).set({ serviceDate: today, servicePeriod: 'lunch', orderCutoffAt: parseMalaysiaCutoff(today, '00:00') }).where(eq(products.id, productId))
+
+    const response = await getPublic('visible-closed-meal', '/products')
+    const body = await response.json<{ products: Array<{ id: string }> }>()
+    expect(body.products.some((product) => product.id === productId)).toBe(true)
+    await expect(createPublicOrder(db(), tenantId, {
+      idempotencyKey: newId('late-order'), customer: { name: 'Late customer', phone: '0180000005' },
+      items: [{ productId, quantity: 1, serviceDate: today }],
+    }, branch.id, new Date())).rejects.toThrow('order_cutoff_passed')
+    const lateResponse = await postPublicOrder('visible-closed-meal', {
+      idempotencyKey: newId('late-order'), customer: { name: 'Late customer', phone: '0180000005' },
+      items: [{ productId, quantity: 1, serviceDate: today }],
+    })
+    expect(lateResponse.status).toBe(400)
+    expect(await lateResponse.json()).toMatchObject({ error: 'order_cutoff_passed', cutoffAt: parseMalaysiaCutoff(today, '00:00').toISOString() })
+  })
+
+  it('accepts morning and evening meals in a single store order', async () => {
+    const tenantId = await createTenant('Combined store', 'combined-store')
+    const morningId = await createProduct(tenantId, { name: 'Morning meal' })
+    const eveningId = await createProduct(tenantId, { name: 'Evening meal' })
+    const [branch] = await db().select().from(branches).where(eq(branches.tenantId, tenantId)).limit(1)
+    const ruleId = newId('price-rule')
+    await db().insert(pricingRules).values({ id: ruleId, tenantId, name: 'Student' })
+    await db().update(branches).set({ pricingRuleId: ruleId, deliveryPeriod: null }).where(eq(branches.id, branch.id))
+    await db().update(products).set({ servicePeriod: 'lunch', weeklyDay: 5, weeklyCutoffTime: '08:00' }).where(eq(products.id, morningId))
+    await db().update(products).set({ servicePeriod: 'dinner', weeklyDay: 5, weeklyCutoffTime: '14:00' }).where(eq(products.id, eveningId))
+    const order = await createPublicOrder(db(), tenantId, {
+      idempotencyKey: newId('combined-order'), customer: { name: 'Combined customer', phone: '0180000006' },
+      items: [{ productId: morningId, quantity: 1, serviceDate: '2026-12-25' }, { productId: eveningId, quantity: 1, serviceDate: '2026-12-25' }],
+    }, branch.id, new Date('2026-12-18T09:00:00+08:00'))
+    const snapshots = await db().select({ period: orderItems.servicePeriodSnapshot }).from(orderItems).where(eq(orderItems.orderId, order.id))
+    expect(snapshots.map((item) => item.period).sort()).toEqual(['dinner', 'lunch'])
   })
 
   it('lists both upcoming occurrences of a future weekday, including across weekends', async () => {

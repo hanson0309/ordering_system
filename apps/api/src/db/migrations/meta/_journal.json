@@ -141,6 +141,13 @@
       "when": 1797296400000,
       "tag": "0021_account_kitchen_auto_send",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797552000000,
+      "tag": "0022_merge_period_stores",
+      "breakpoints": true
     }
   ]
 }

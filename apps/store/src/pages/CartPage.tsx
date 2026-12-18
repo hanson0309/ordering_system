@@ -39,7 +39,7 @@ export default function CartPage() {
   const storeUrlBase = getStoreUrlBase(slug, regionSlug, locationSlug)
   const navigate = useNavigate()
   const { lines, setQuantity, removeItem, totalSen, subtotalSen, deliveryFeeSen, pricingRuleName, clear } = useCart()
-  const { t } = useLanguage()
+  const { t, language } = useLanguage()
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [remark, setRemark] = useState('')
@@ -55,7 +55,8 @@ export default function CartPage() {
       const order = await submitOrder(storeSlug, { idempotencyKey, customer: { name: name.trim(), phone: phone.trim() }, remark: remark.trim() || undefined, items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity, serviceDate: line.product.serviceDate ?? undefined, options: line.options })) })
       clear(); navigate(`${storeUrlBase}/order/${order.orderId}`, { state: order })
     } catch (err) {
-      setError(err instanceof ApiError && err.code === 'invalid_order' ? t('A meal in your cart has closed or is no longer available. Please return to the menu.') : err instanceof ApiError && err.code === 'invalid_input' ? t('Please check your name and phone number.') : t('Order submission failed. Please try again later.'))
+      const cutoff = err instanceof ApiError && err.cutoffAt ? new Intl.DateTimeFormat(language === 'zh' ? 'zh-MY' : 'en-MY', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(err.cutoffAt)) : null
+      setError(err instanceof ApiError && err.code === 'order_cutoff_passed' ? cutoff ? t('The order deadline ({cutoff}, Malaysia time) has passed. Please choose another date.', { cutoff }) : t('The order deadline for a meal in your cart has passed. Please choose another date.') : err instanceof ApiError && err.code === 'invalid_order' ? t('A meal in your cart has closed or is no longer available. Please return to the menu.') : err instanceof ApiError && err.code === 'invalid_input' ? t('Please check your name and phone number.') : t('Order submission failed. Please try again later.'))
     } finally { setSubmitting(false) }
   }
 

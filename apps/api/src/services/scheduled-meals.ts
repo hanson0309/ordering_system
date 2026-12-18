@@ -65,13 +65,13 @@ export function isWeeklyMeal(product: Pick<ScheduleFields, 'weeklyDay' | 'weekly
 
 export function isScheduledMealOpen(product: ScheduleFields, now = new Date()): boolean {
   return Boolean(
-    product.isPublic
-    && product.isAvailable
-    && product.serviceDate
-    && product.servicePeriod
-    && product.orderCutoffAt
-    && now < product.orderCutoffAt,
+    isScheduledMealListed(product)
+    && now < product.orderCutoffAt!,
   )
+}
+
+export function isScheduledMealListed(product: ScheduleFields): boolean {
+  return Boolean(product.isPublic && product.isAvailable && product.serviceDate && product.servicePeriod && product.orderCutoffAt)
 }
 
 export async function getBranchPricingRule(db: Db, tenantId: string, branchId: string) {
@@ -96,7 +96,7 @@ export async function resolveEffectiveProductPrices<T extends ScheduleFields & {
   tenantId: string,
   branchId: string,
   productRows: T[],
-  now = new Date(),
+  _now?: Date,
 ): Promise<Array<T & { effectivePriceSen: number; pricingRuleName: string; deliveryFeeSen: number }>> {
   if (productRows.length === 0) return []
 
@@ -104,7 +104,7 @@ export async function resolveEffectiveProductPrices<T extends ScheduleFields & {
   if (!rule) return []
 
   return productRows.flatMap((product) => {
-    return isScheduledMealOpen(product, now)
+    return isScheduledMealListed(product)
       ? [{ ...product, effectivePriceSen: product.priceSen, pricingRuleName: rule.name, deliveryFeeSen: rule.deliveryFeeSen }]
       : []
   })

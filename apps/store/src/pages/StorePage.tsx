@@ -5,7 +5,7 @@ import type { AddonSelection, Category, Product, StoreInfo } from '../lib/api'
 import { quantityForProduct, useCart } from '../cart/CartContext'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { getPublicStorePath, getStoreUrlBase } from '../lib/storePath'
-import { availableMenuDates, filterMenuProductsByDate, groupProductsForMenu } from '../lib/menuGrouping'
+import { availableMenuDates, filterMenuProductsByDate, filterMenuProductsByPeriod, groupProductsForMenu } from '../lib/menuGrouping'
 import { addonGroupSelectionCount, addonSelectionTotal } from '../lib/addons'
 
 export default function StorePage() {
@@ -23,6 +23,7 @@ export default function StorePage() {
   const { addItem, totalItems, totalSen, lines } = useCart()
   const { t, language } = useLanguage()
   const [chosenDate, setChosenDate] = useState<string | null>(null)
+  const [chosenPeriod, setChosenPeriod] = useState<'all' | 'lunch' | 'dinner'>('all')
 
   useEffect(() => {
     setStatus('loading')
@@ -43,10 +44,10 @@ export default function StorePage() {
 
   const visibleProducts = useMemo(
     () => {
-      const dateProducts = filterMenuProductsByDate(products, selectedServiceDate)
-      return activeCategory === 'all' ? dateProducts : dateProducts.filter((product) => product.categoryId === activeCategory)
+      const periodProducts = filterMenuProductsByPeriod(filterMenuProductsByDate(products, selectedServiceDate), chosenPeriod)
+      return activeCategory === 'all' ? periodProducts : periodProducts.filter((product) => product.categoryId === activeCategory)
     },
-    [activeCategory, products, selectedServiceDate],
+    [activeCategory, chosenPeriod, products, selectedServiceDate],
   )
   const menuGroups = useMemo(() => groupProductsForMenu(visibleProducts), [visibleProducts])
 
@@ -89,7 +90,7 @@ export default function StorePage() {
         <section className={`mb-8 rounded-2xl px-5 py-7 text-white sm:px-8 sm:py-9 ${theme.hero}`}><p className={`text-sm font-medium ${theme.accent}`}>{t('Welcome')}</p><h2 className="mt-2 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">{tagline}</h2><p className={`mt-3 max-w-xl text-sm leading-6 ${theme.muted}`}>{t('Order online, leave your contact details, and submit. The store will contact you to confirm.')}</p></section>
         {store.deliveryFeeSen > 0 && <p className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t('Delivery fee for this location: {fee} ({rule}), charged once per order.', { fee: formatSen(store.deliveryFeeSen), rule: store.pricingRuleName ?? t('Delivery fee') })}</p>}
         {selectedServiceDate && (
-          <label className="mb-6 flex max-w-sm flex-col gap-2 text-sm font-semibold text-slate-800">
+          <div className="mb-6 flex flex-wrap items-end gap-4"><label className="flex w-full max-w-sm flex-col gap-2 text-sm font-semibold text-slate-800">
             {t('Choose a meal date')}
             <select
               value={selectedServiceDate}
@@ -104,7 +105,7 @@ export default function StorePage() {
                 <option key={date} value={date}>{formatServiceDate(date, language)}</option>
               ))}
             </select>
-          </label>
+          </label><div className="flex flex-col gap-2 text-sm font-semibold text-slate-800"><span>{t('Meal period')}</span><div className="flex gap-2">{(['all', 'lunch', 'dinner'] as const).map((period) => <CategoryButton key={period} active={chosenPeriod === period} onClick={() => setChosenPeriod(period)} theme={theme}>{t(period === 'all' ? 'All' : period === 'lunch' ? 'Morning' : 'Evening')}</CategoryButton>)}</div></div></div>
         )}
         {categories.length > 0 && <nav aria-label={t('Product category')} className="mb-6 flex gap-2 overflow-x-auto pb-1"><CategoryButton active={activeCategory === 'all'} onClick={() => setActiveCategory('all')} theme={theme}>{t('All')}</CategoryButton>{categories.map((category) => <CategoryButton key={category.id} active={activeCategory === category.id} onClick={() => setActiveCategory(category.id)} theme={theme}>{category.name}</CategoryButton>)}</nav>}
         {visibleProducts.length === 0 ? <section className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-16 text-center"><p className="font-medium text-slate-900">{t('Menu is being prepared')}</p><p className="mt-2 text-sm text-slate-500">{t('No products are currently available for purchase.')}</p></section> : <div className="space-y-8">{menuGroups.map((group) => <section key={group.key} aria-label={group.label}><h2 className="mb-3 text-base font-semibold text-slate-800">{group.key === 'add-ons' ? t('Add-ons') : group.label.replace('Lunch', t('Lunch')).replace('Dinner', t('Dinner'))}</h2><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{group.products.map((product) => <ProductCard key={product.id} product={product} quantity={quantityForProduct(lines, product)} added={addedProduct === product.id} onAdd={() => handleAdd(product)} theme={theme} />)}</div></section>)}</div>}
