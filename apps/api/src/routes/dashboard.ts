@@ -36,6 +36,7 @@ import { malaysiaKitchenClock, retryKitchenAutoDelivery } from '../services/kitc
 import { decryptSecret, encryptSecret } from '../services/secret-crypto'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
 import { parseMalaysiaCutoff } from '../services/scheduled-meals'
+import { getCloudflareStorageUsage } from '../services/cloudflare-storage'
 import type { AppVariables, Env } from '../types'
 import { productKitchenCategories, addonKitchenCategories } from '../../../../shared/kitchen'
 
@@ -74,6 +75,12 @@ const pricingRuleSchema = z.object({
   sortOrder: z.number().int().min(0).max(10000).optional(),
 })
 const branchPricingRuleSchema = z.object({ pricingRuleId: z.string().min(1).nullable() })
+
+dashboardRoutes.get('/cloudflare-storage', requirePlatformAdmin, async (c) => {
+  const usage = await getCloudflareStorageUsage(c.env)
+  if (!usage) return c.json({ error: 'cloudflare_usage_not_configured' }, 503)
+  return c.json(usage, 200, { 'Cache-Control': 'private, no-store' })
+})
 
 dashboardRoutes.get('/users', requirePlatformAdmin, async (c) => {
   const rows = await createDb(c.env)

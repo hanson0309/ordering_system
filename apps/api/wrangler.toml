@@ -42,6 +42,7 @@ bucket_name = "ordering-system-docs-prod"
 [env.production.vars]
 ENVIRONMENT = "production"
 PUBLIC_TENANT_SLUG = "kk"
+CLOUDFLARE_ACCOUNT_ID = "be0768cfe0b9e6c1666d7ebb49410a25"
 
 [env.production.triggers]
 crons = ["*/5 * * * *"]
@@ -49,3 +50,4 @@ crons = ["*/5 * * * *"]
 # Secrets (set via `wrangler secret put <NAME>` — never committed):
 #   SESSION_SIGNING_SECRET            - signs/verifies session cookies
 #   WHATSAPP_SETTINGS_ENCRYPTION_KEY  - encrypts per-account WhatsApp Cloud API credentials
+#   CLOUDFLARE_USAGE_API_TOKEN        - account analytics read + D1 metadata read

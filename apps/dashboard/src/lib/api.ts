@@ -55,6 +55,16 @@ export interface DashboardSummary {
 
 export type DashboardAnalyticsPeriod = 'today' | 'week' | 'month'
 
+export interface CloudflareStorageUsage {
+  checkedAt: string
+  r2: { status: 'ok'; bytes: number; objects: number; buckets: number; measuredAt: string; freeGbMonth: number; rateUsdPerGbMonth: number; monthlyStorageEstimateUsd: number } | { status: 'error' }
+  d1: { status: 'ok'; bytes: number; databases: number; freeBytes: number; remainingBytes: number; overBytes: number; storageChargeUsd: 0 } | { status: 'error' }
+}
+
+export function getCloudflareStorageUsage() {
+  return request<CloudflareStorageUsage>('/dashboard/cloudflare-storage')
+}
+
 export interface DashboardOrder {
   id: string
   orderNumber: string

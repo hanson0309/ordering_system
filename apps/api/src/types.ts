@@ -4,6 +4,8 @@ export interface Env {
   ENVIRONMENT: string
   PUBLIC_TENANT_SLUG?: string
   WHATSAPP_SETTINGS_ENCRYPTION_KEY?: string
+  CLOUDFLARE_ACCOUNT_ID?: string
+  CLOUDFLARE_USAGE_API_TOKEN?: string
 }
 
 export interface AuthContext {

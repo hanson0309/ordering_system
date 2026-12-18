@@ -75,10 +75,11 @@ import { formatMalaysiaTime, getProductKind, type ProductKind } from '../lib/pro
 import { getProductAddonConfig } from '../lib/productAddons'
 
 import KitchenSummaryPanel from '../components/KitchenSummaryPanel'
+import CloudflareStoragePanel from '../components/CloudflareStoragePanel'
 import KitchenCategorySelect from '../components/KitchenCategorySelect'
 import type { ProductKitchenCategory, AddonKitchenCategory } from '../../../../shared/kitchen'
 
-type Tab = 'overview' | 'orders' | 'catalog' | 'stores' | 'settings' | 'users'
+type Tab = 'overview' | 'orders' | 'catalog' | 'stores' | 'settings' | 'users' | 'storage'
 export default function DashboardPage() {
   const { t } = useLanguage()
   const navigate = useNavigate()
@@ -282,7 +283,7 @@ export default function DashboardPage() {
 
       <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:flex-row">
         <nav aria-label={t('Dashboard navigation')} className="flex gap-2 overflow-x-auto lg:w-44 lg:flex-col">
-          {([['overview', 'Overview'], ['orders', 'Orders'], ['catalog', 'Product catalog'], ['stores', 'Regions and stores'], ['settings', 'Organization settings'], ...(isPlatformAdmin ? [['users', 'User management'] as const] : [])] as const).map(([key, label]) => (
+          {([['overview', 'Overview'], ['orders', 'Orders'], ['catalog', 'Product catalog'], ['stores', 'Regions and stores'], ['settings', 'Organization settings'], ...(isPlatformAdmin ? [['users', 'User management'] as const, ['storage', 'Cloudflare storage'] as const] : [])] as const).map(([key, label]) => (
             <button key={key} type="button" onClick={() => setTab(key)} className={`whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium ${tab === key ? 'bg-slate-950 text-white' : 'text-slate-600 hover:bg-white'}`}>
               {t(label)}
             </button>
@@ -299,6 +300,7 @@ export default function DashboardPage() {
           {tab === 'stores' && <Stores tenantSlug={activeOrganization.slug} regions={regions} activeRegionId={activeRegionId} allBranches={allBranches} pricingRules={pricingRules} canManage={canManageCatalog} onBranchesChanged={loadDashboard} />}
           {tab === 'settings' && <div className="space-y-6"><Settings settings={settings} canManage={canManageCatalog} onSaved={loadDashboard} />{isPlatformAdmin && <WhatsAppSettings />}</div>}
           {tab === 'users' && isPlatformAdmin && <Users users={dashboardUsers} onCreated={loadDashboard} />}
+          {tab === 'storage' && isPlatformAdmin && <CloudflareStoragePanel />}
         </main>
       </div>
     </div>

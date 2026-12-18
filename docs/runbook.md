@@ -22,6 +22,8 @@ npm run dev:dashboard
 
 The local API uses Wrangler's D1 and R2 emulators. Both frontends proxy `/api` to `http://127.0.0.1:8787`.
 
+The platform administrator's **Cloudflare storage** tab reads account-wide R2 storage analytics and D1 database sizes. Set `CLOUDFLARE_ACCOUNT_ID` and the `CLOUDFLARE_USAGE_API_TOKEN` Worker secret to enable it. The token needs **Account Analytics: Read** and **D1 Metadata: Read** on the same Cloudflare account. The production account ID is in `apps/api/wrangler.toml`; add a development value separately when testing locally. Never put the token in a vars block or commit it. R2 shows the latest available bucket metrics and a one-month Standard storage estimate for an existing subscription ($0.015/GB-month until 2027-03-15, then $0.0185/GB-month); D1 Free plan storage stops accepting writes at its limit rather than billing overage. Operations and other services are outside this storage estimate.
+
 To use the WhatsApp settings page locally, add `WHATSAPP_SETTINGS_ENCRYPTION_KEY` to `apps/api/.dev.vars` (this file is git-ignored). Use a random value of at least 32 bytes. In Dashboard → Organization settings, the platform administrator selects a dashboard account and saves its Cloud API configuration. Credentials are encrypted before being saved in D1; every tenant/store owned by the same dashboard account uses that account's configuration.
 
 The customer ordering link is `http://127.0.0.1:5175/upm`.

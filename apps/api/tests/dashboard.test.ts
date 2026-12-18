@@ -24,6 +24,20 @@ import {
 } from './helpers'
 
 describe('tenant dashboard', () => {
+  it('keeps account-wide Cloudflare usage restricted to the platform administrator', async () => {
+    const tenant = await createTenant('Usage Store', 'usage-store')
+    const user = await createUser('usage-owner@example.com')
+    await addMembership(user, tenant, 'owner')
+    const cookie = await loginAndGetCookie('usage-owner@example.com')
+    const response = await SELF.fetch('https://test.local/api/dashboard/cloudflare-storage', { headers: { cookie } })
+    expect(response.status).toBe(403)
+
+    await db().update(users).set({ isPlatformAdmin: true }).where(eq(users.id, user))
+    const adminResponse = await SELF.fetch('https://test.local/api/dashboard/cloudflare-storage', { headers: { cookie } })
+    expect(adminResponse.status).toBe(503)
+    await expect(adminResponse.json()).resolves.toMatchObject({ error: 'cloudflare_usage_not_configured' })
+  })
+
   it('chunks copied menu rows below the D1 bound-parameter limit', () => {
     const rows = Array.from({ length: 10 }, (_, index) => ({ index }))
 
