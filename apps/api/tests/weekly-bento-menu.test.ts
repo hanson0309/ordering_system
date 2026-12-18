@@ -14,7 +14,6 @@ import {
   isScheduledMealOpen,
   malaysiaWeekday,
   parseMalaysiaCutoff,
-  remainingWeekdaysInMalaysiaWeek,
   resolveEffectiveProductPrices,
 } from '../src/services/scheduled-meals'
 import { createOrder as createPublicOrder } from '../src/services/orders'
@@ -96,13 +95,6 @@ describe('scheduled meal pricing', () => {
     expect(expandWeeklyMealDates({ weekday: 1, fromDate: '2026-10-27', days: 14 })).toEqual([
       '2026-11-02', '2026-11-09',
     ])
-  })
-
-  it('limits recurring offers to the remaining weekdays in the active Malaysia week', () => {
-    expect(remainingWeekdaysInMalaysiaWeek('2026-10-26')).toBe(5)
-    expect(remainingWeekdaysInMalaysiaWeek('2026-10-30')).toBe(1)
-    expect(remainingWeekdaysInMalaysiaWeek('2026-10-31')).toBe(0)
-    expect(remainingWeekdaysInMalaysiaWeek('2026-11-01')).toBe(0)
   })
 
   it('converts Malaysia cutoff time to UTC and closes at the exact instant', () => {
@@ -228,7 +220,33 @@ describe('scheduled meal pricing', () => {
     }, branch.id, new Date('2026-10-28T00:00:00.000Z'))).rejects.toThrow()
   })
 
-  it('returns weekly meal dates only from the active Malaysia week', async () => {
+  it('accepts Friday preorders across weekends and enforces the local cutoff and 14-day boundary', async () => {
+    const tenantId = await createTenant('Friday lunch', 'friday-lunch')
+    const productId = await createProduct(tenantId, { name: 'Friday lunch', priceSen: 850 })
+    const [branch] = await db().select().from(branches).where(eq(branches.tenantId, tenantId)).limit(1)
+    const pricingRuleId = newId('price-rule')
+    await db().insert(pricingRules).values({ id: pricingRuleId, tenantId, name: 'Student' })
+    await db().update(branches).set({ pricingRuleId, deliveryPeriod: 'lunch' }).where(eq(branches.id, branch.id))
+    await db().update(products).set({ servicePeriod: 'lunch', weeklyDay: 5, weeklyCutoffTime: '08:00' }).where(eq(products.id, productId))
+    const orderFor = (now: string, ...dates: string[]) => createPublicOrder(db(), tenantId, {
+      idempotencyKey: newId('preorder'), customer: { name: 'Customer', phone: '0180000004' },
+      items: dates.map(serviceDate => ({ productId, quantity: 1, serviceDate })),
+    }, branch.id, new Date(now))
+
+    await expect(orderFor('2026-12-18T08:00:00+08:00', '2026-12-18')).rejects.toThrow('invalid_scheduled_product')
+    await expect(orderFor('2026-12-17T23:59:59+08:00', '2027-01-01')).rejects.toThrow('invalid_scheduled_product')
+    await expect(orderFor('2026-12-18T08:00:00+08:00', '2027-01-01')).resolves.toMatchObject({ totalSen: 850 })
+    await expect(orderFor('2026-12-18T07:59:00+08:00', '2026-12-18')).resolves.toMatchObject({ totalSen: 850 })
+    await expect(orderFor('2026-12-18T08:00:00+08:00', '2026-12-25')).resolves.toMatchObject({ totalSen: 850 })
+    const order = await orderFor('2026-12-19T00:00:00+08:00', '2026-12-25', '2027-01-01')
+    const items = await db().select().from(orderItems).where(eq(orderItems.orderId, order.id)).orderBy(orderItems.serviceDateSnapshot)
+    expect(items).toMatchObject([
+      { serviceDateSnapshot: '2026-12-25', preparationDateSnapshot: '2026-12-25' },
+      { serviceDateSnapshot: '2027-01-01', preparationDateSnapshot: '2027-01-01' },
+    ])
+  })
+
+  it('lists both upcoming occurrences of a future weekday, including across weekends', async () => {
     const tenantId = await createTenant('Active week bento', 'active-week-bento')
     const productId = await createProduct(tenantId, { name: 'Weekly meal', priceSen: 850 })
     const [branch] = await db().select().from(branches).where(eq(branches.tenantId, tenantId)).limit(1)
@@ -237,10 +255,9 @@ describe('scheduled meal pricing', () => {
     await db().update(branches).set({ pricingRuleId: ruleId }).where(eq(branches.id, branch.id))
     const today = getMalaysiaDate(new Date())
     const weekday = new Date(`${today}T00:00:00.000Z`).getUTCDay()
-    const targetWeekday = weekday === 5 ? 5 : weekday + 1
-    const expectedDate = weekday >= 1 && weekday <= 5
-      ? new Date(Date.parse(`${today}T00:00:00.000Z`) + (weekday === 5 ? 0 : 86_400_000)).toISOString().slice(0, 10)
-      : null
+    const targetWeekday = weekday >= 5 ? 1 : weekday + 1
+    const daysUntilMeal = (targetWeekday - weekday + 7) % 7
+    const dateIn = (days: number) => new Date(Date.parse(today) + days * 86_400_000).toISOString().slice(0, 10)
     await db().update(products).set({
       servicePeriod: 'lunch',
       weeklyDay: targetWeekday,
@@ -252,7 +269,7 @@ describe('scheduled meal pricing', () => {
     expect(response.status).toBe(200)
     const body = await response.json<{ products: Array<{ id: string; serviceDate: string | null }> }>()
     expect(body.products.filter((product) => product.id === productId).map((product) => product.serviceDate)).toEqual([
-      ...(expectedDate ? [expectedDate] : []),
+      dateIn(daysUntilMeal), dateIn(daysUntilMeal + 7),
     ])
   })
 

@@ -28,11 +28,6 @@ export function malaysiaWeekday(serviceDate: string): number {
   return date.getUTCDay()
 }
 
-export function remainingWeekdaysInMalaysiaWeek(fromDate: string): number {
-  const weekday = malaysiaWeekday(fromDate)
-  return weekday >= 1 && weekday <= 5 ? 6 - weekday : 0
-}
-
 export function getMalaysiaDate(now: Date): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -115,9 +110,9 @@ export async function resolveEffectiveProductPrices<T extends ScheduleFields & {
   })
 }
 
-export function expandWeeklyProduct<T extends ScheduleFields & { id: string }>(product: T, fromDate: string, days = 14) {
-  if (product.weeklyDay == null || !product.weeklyCutoffTime || !product.servicePeriod) return []
-  return expandWeeklyMealDates({ weekday: product.weeklyDay, fromDate, days }).map((serviceDate) => ({
+export function expandWeeklyProduct<T extends ScheduleFields>(product: T, fromDate: string) {
+  if (product.weeklyDay == null || product.weeklyDay < 1 || product.weeklyDay > 5 || !product.weeklyCutoffTime || !product.servicePeriod) return []
+  return expandWeeklyMealDates({ weekday: product.weeklyDay, fromDate, days: 15 }).map((serviceDate) => ({
     ...product,
     serviceDate,
     orderCutoffAt: parseMalaysiaCutoff(serviceDate, product.weeklyCutoffTime!),

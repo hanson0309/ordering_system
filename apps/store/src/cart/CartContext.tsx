@@ -8,6 +8,11 @@ export interface CartLine {
   options: AddonSelection
 }
 
+export function quantityForProduct(lines: CartLine[], product: Product): number {
+  return lines.filter((line) => line.product.id === product.id && line.product.serviceDate === product.serviceDate)
+    .reduce((sum, line) => sum + line.quantity, 0)
+}
+
 export function cartLineKey(product: Product, options: AddonSelection = {}): string {
   return `${product.id}:${product.serviceDate ?? ''}:${JSON.stringify(options)}`
 }

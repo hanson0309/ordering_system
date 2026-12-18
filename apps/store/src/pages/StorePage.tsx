@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { getCategories, getProducts, getStore, formatSen } from '../lib/api'
 import type { AddonSelection, Category, Product, StoreInfo } from '../lib/api'
-import { useCart } from '../cart/CartContext'
+import { quantityForProduct, useCart } from '../cart/CartContext'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { getPublicStorePath, getStoreUrlBase } from '../lib/storePath'
-import { groupProductsForMenu } from '../lib/menuGrouping'
+import { availableMenuDates, filterMenuProductsByDate, groupProductsForMenu } from '../lib/menuGrouping'
 import { addonGroupSelectionCount, addonSelectionTotal } from '../lib/addons'
 
 export default function StorePage() {
@@ -21,7 +21,8 @@ export default function StorePage() {
   const [configuringProduct, setConfiguringProduct] = useState<Product | null>(null)
   const [addonSelection, setAddonSelection] = useState<AddonSelection>({})
   const { addItem, totalItems, totalSen, lines } = useCart()
-  const { t } = useLanguage()
+  const { t, language } = useLanguage()
+  const [chosenDate, setChosenDate] = useState<string | null>(null)
 
   useEffect(() => {
     setStatus('loading')
@@ -35,9 +36,17 @@ export default function StorePage() {
       .catch((err) => setStatus(err?.status === 404 ? 'not-found' : 'error'))
   }, [storePath])
 
+  const availableServiceDates = useMemo(() => availableMenuDates(products), [products])
+
+  const selectedServiceDate = chosenDate && availableServiceDates.includes(chosenDate)
+    ? chosenDate : availableServiceDates[0] ?? null
+
   const visibleProducts = useMemo(
-    () => activeCategory === 'all' ? products : products.filter((product) => product.categoryId === activeCategory),
-    [activeCategory, products],
+    () => {
+      const dateProducts = filterMenuProductsByDate(products, selectedServiceDate)
+      return activeCategory === 'all' ? dateProducts : dateProducts.filter((product) => product.categoryId === activeCategory)
+    },
+    [activeCategory, products, selectedServiceDate],
   )
   const menuGroups = useMemo(() => groupProductsForMenu(visibleProducts), [visibleProducts])
 
@@ -79,13 +88,37 @@ export default function StorePage() {
       <main className="mx-auto max-w-6xl px-4 py-6 pb-28 sm:px-6 sm:py-10 lg:pb-12">
         <section className={`mb-8 rounded-2xl px-5 py-7 text-white sm:px-8 sm:py-9 ${theme.hero}`}><p className={`text-sm font-medium ${theme.accent}`}>{t('Welcome')}</p><h2 className="mt-2 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">{tagline}</h2><p className={`mt-3 max-w-xl text-sm leading-6 ${theme.muted}`}>{t('Order online, leave your contact details, and submit. The store will contact you to confirm.')}</p></section>
         {store.deliveryFeeSen > 0 && <p className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t('Delivery fee for this location: {fee} ({rule}), charged once per order.', { fee: formatSen(store.deliveryFeeSen), rule: store.pricingRuleName ?? t('Delivery fee') })}</p>}
+        {selectedServiceDate && (
+          <label className="mb-6 flex max-w-sm flex-col gap-2 text-sm font-semibold text-slate-800">
+            {t('Choose a meal date')}
+            <select
+              value={selectedServiceDate}
+              onChange={(event) => {
+                setChosenDate(event.target.value)
+                setActiveCategory('all')
+                setAddedProduct(null)
+              }}
+              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base font-medium shadow-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100"
+            >
+              {availableServiceDates.map((date) => (
+                <option key={date} value={date}>{formatServiceDate(date, language)}</option>
+              ))}
+            </select>
+          </label>
+        )}
         {categories.length > 0 && <nav aria-label={t('Product category')} className="mb-6 flex gap-2 overflow-x-auto pb-1"><CategoryButton active={activeCategory === 'all'} onClick={() => setActiveCategory('all')} theme={theme}>{t('All')}</CategoryButton>{categories.map((category) => <CategoryButton key={category.id} active={activeCategory === category.id} onClick={() => setActiveCategory(category.id)} theme={theme}>{category.name}</CategoryButton>)}</nav>}
-        {visibleProducts.length === 0 ? <section className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-16 text-center"><p className="font-medium text-slate-900">{t('Menu is being prepared')}</p><p className="mt-2 text-sm text-slate-500">{t('No products are currently available for purchase.')}</p></section> : <div className="space-y-8">{menuGroups.map((group) => <section key={group.key} aria-label={group.label}><h2 className="mb-3 text-base font-semibold text-slate-800">{group.key === 'add-ons' ? t('Add-ons') : group.label.replace('Lunch', t('Lunch')).replace('Dinner', t('Dinner'))}</h2><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{group.products.map((product) => { const quantity = lines.filter((line) => line.product.id === product.id).reduce((sum, line) => sum + line.quantity, 0); return <ProductCard key={product.id} product={product} quantity={quantity} added={addedProduct === product.id} onAdd={() => handleAdd(product)} theme={theme} /> })}</div></section>)}</div>}
+        {visibleProducts.length === 0 ? <section className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-16 text-center"><p className="font-medium text-slate-900">{t('Menu is being prepared')}</p><p className="mt-2 text-sm text-slate-500">{t('No products are currently available for purchase.')}</p></section> : <div className="space-y-8">{menuGroups.map((group) => <section key={group.key} aria-label={group.label}><h2 className="mb-3 text-base font-semibold text-slate-800">{group.key === 'add-ons' ? t('Add-ons') : group.label.replace('Lunch', t('Lunch')).replace('Dinner', t('Dinner'))}</h2><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{group.products.map((product) => <ProductCard key={product.id} product={product} quantity={quantityForProduct(lines, product)} added={addedProduct === product.id} onAdd={() => handleAdd(product)} theme={theme} />)}</div></section>)}</div>}
       </main>
       {totalItems > 0 && <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 p-3 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] backdrop-blur sm:hidden"><Link to={`${storeUrlBase}/cart`} className={`mx-auto flex max-w-md items-center justify-between rounded-xl px-4 py-3 text-sm font-semibold text-white ${theme.button}`}><span>{t('{count} items', { count: totalItems })}</span><span>{formatSen(totalSen)} · {t('View cart')}</span></Link></div>}
       {configuringProduct && <AddonPicker product={configuringProduct} selection={addonSelection} onChange={setAddonSelection} onCancel={() => setConfiguringProduct(null)} onConfirm={() => { addConfiguredItem(configuringProduct, addonSelection); setConfiguringProduct(null) }} theme={theme} />}
     </div>
   )
+}
+
+function formatServiceDate(date: string, language: 'zh' | 'en') {
+  return new Intl.DateTimeFormat(language === 'zh' ? 'zh-MY' : 'en-MY', {
+    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Kuala_Lumpur',
+  }).format(new Date(`${date}T12:00:00+08:00`))
 }
 
 type StoreTheme = { page: string; hero: string; accent: string; button: string; muted: string }

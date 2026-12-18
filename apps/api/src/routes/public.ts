@@ -6,7 +6,7 @@ import { branches, categories, orders, products, pricingRules, tenantSettings } 
 import { scoped } from '../repositories/scoped'
 import { resolvePublicTenant } from '../auth/middleware'
 import { createOrder, OrderValidationError } from '../services/orders'
-import { expandWeeklyProduct, getBranchPricingRule, getMalaysiaDate, isScheduledMeal, isWeeklyMeal, remainingWeekdaysInMalaysiaWeek, resolveEffectiveProductPrices } from '../services/scheduled-meals'
+import { expandWeeklyProduct, getBranchPricingRule, getMalaysiaDate, isScheduledMeal, isWeeklyMeal, resolveEffectiveProductPrices } from '../services/scheduled-meals'
 import type { Env, AppVariables } from '../types'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
 
@@ -102,12 +102,12 @@ publicRoutes.get('/products', async (c) => {
   const ordinaryProducts = rows.filter((product) => !isScheduledMeal(product))
   const scheduledRows = rows.filter(isScheduledMeal).filter((product) => !branch?.deliveryPeriod || product.servicePeriod === branch.deliveryPeriod)
   const weeklyRows = scheduledRows.filter(isWeeklyMeal)
-  const malaysiaToday = getMalaysiaDate(new Date())
+  const now = new Date()
+  const malaysiaToday = getMalaysiaDate(now)
   const datedRows = scheduledRows.filter((product) => !isWeeklyMeal(product) && product.serviceDate === malaysiaToday)
-  const activeWeekDays = remainingWeekdaysInMalaysiaWeek(malaysiaToday)
-  const expandedWeeklyRows = branch ? weeklyRows.flatMap((product) => expandWeeklyProduct(product, malaysiaToday, activeWeekDays)) : []
+  const expandedWeeklyRows = branch ? weeklyRows.flatMap((product) => expandWeeklyProduct(product, malaysiaToday)) : []
   const scheduledProducts = branch
-    ? await resolveEffectiveProductPrices(db, tenant.id, branch.id, [...datedRows, ...expandedWeeklyRows])
+    ? await resolveEffectiveProductPrices(db, tenant.id, branch.id, [...datedRows, ...expandedWeeklyRows], now)
     : []
   return c.json({
     products: [

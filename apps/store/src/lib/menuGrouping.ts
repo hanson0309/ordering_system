@@ -13,6 +13,14 @@ export type ProductMenuGroup<T extends MenuProduct> = {
 
 const periodOrder = { lunch: 0, dinner: 1 } as const
 
+export function availableMenuDates(products: MenuProduct[]): string[] {
+  return [...new Set(products.flatMap((product) => product.serviceDate && product.servicePeriod ? [product.serviceDate] : []))].sort()
+}
+
+export function filterMenuProductsByDate<T extends MenuProduct>(products: T[], serviceDate: string | null): T[] {
+  return products.filter((product) => product.serviceDate === null || product.serviceDate === serviceDate)
+}
+
 function formatDate(date: string) {
   const [year, month, day] = date.split('-').map(Number)
   const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.UTC(year, month - 1, day)).getUTCDay()]
