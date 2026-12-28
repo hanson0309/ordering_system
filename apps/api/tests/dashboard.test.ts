@@ -503,6 +503,37 @@ describe('tenant dashboard', () => {
     ]))
   })
 
+  it('lists distinct customer-selected meal dates instead of the order submission time', async () => {
+    const tenant = await createTenant('Meal Date List', 'dashboard-meal-date-list')
+    const customerId = await createCustomer(tenant, 'Meal Customer')
+    const [branch] = await db().select({ id: branches.id }).from(branches).where(eq(branches.tenantId, tenant)).limit(1)
+    const chosenOrderId = newId('order')
+    const legacyOrderId = newId('order')
+    await db().insert(orders).values([
+      { id: chosenOrderId, tenantId: tenant, branchId: branch.id, customerId, orderNumber: 'MEAL-DATES', totalSen: 3000, idempotencyKey: newId('idem'), createdAt: new Date('2026-12-28T01:00:00.000Z') },
+      { id: legacyOrderId, tenantId: tenant, branchId: branch.id, customerId, orderNumber: 'NO-MEAL-DATE', totalSen: 500, idempotencyKey: newId('idem'), createdAt: new Date('2026-12-28T02:00:00.000Z') },
+    ])
+    await db().insert(orderItems).values([
+      { id: newId('item'), tenantId: tenant, orderId: chosenOrderId, productNameSnapshot: 'Friday lunch', unitPriceSenSnapshot: 1000, quantity: 1, serviceDateSnapshot: '2027-01-01', servicePeriodSnapshot: 'lunch' },
+      { id: newId('item'), tenantId: tenant, orderId: chosenOrderId, productNameSnapshot: 'Friday drink', unitPriceSenSnapshot: 500, quantity: 1, serviceDateSnapshot: '2027-01-01', servicePeriodSnapshot: 'lunch' },
+      { id: newId('item'), tenantId: tenant, orderId: chosenOrderId, productNameSnapshot: 'Thursday dinner', unitPriceSenSnapshot: 1500, quantity: 1, serviceDateSnapshot: '2026-12-31', servicePeriodSnapshot: 'dinner' },
+      { id: newId('item'), tenantId: tenant, orderId: legacyOrderId, productNameSnapshot: 'Old item', unitPriceSenSnapshot: 500, quantity: 1 },
+    ])
+    const user = await createUser('dashboard-meal-date-list@example.com')
+    await addMembership(user, tenant, 'staff')
+    const cookie = await loginAndGetCookie('dashboard-meal-date-list@example.com')
+
+    const response = await SELF.fetch('https://test.local/api/dashboard/orders', { headers: { cookie } })
+    const body = await response.json<{ orders: { orderNumber: string; serviceSlots: { date: string; period: string | null }[] }[] }>()
+
+    expect(response.status).toBe(200)
+    expect(body.orders.find((order) => order.orderNumber === 'MEAL-DATES')?.serviceSlots).toEqual([
+      { date: '2026-12-31', period: 'dinner' },
+      { date: '2027-01-01', period: 'lunch' },
+    ])
+    expect(body.orders.find((order) => order.orderNumber === 'NO-MEAL-DATE')?.serviceSlots).toEqual([])
+  })
+
   it('scopes dashboard orders and analytics to the selected region', async () => {
     const tenant = await createTenant('Region Scope', 'dashboard-region-scope')
     const northRegionId = await createRegion(tenant, 'North', 'north')
@@ -671,6 +702,25 @@ describe('tenant dashboard', () => {
       body: JSON.stringify({ name: 'Wrong Region', slug: 'wrong-region', regionId: otherRegionId }),
     })
     expect(wrongTenantRegion.status).toBe(404)
+  })
+
+  it('creates a store with an automatic internal slug and no fixed meal period', async () => {
+    const tenant = await createTenant('Automatic Store Link', 'automatic-store-link')
+    const user = await createUser('automatic-store-link@example.com')
+    await addMembership(user, tenant, 'admin')
+    const cookie = await loginAndGetCookie('automatic-store-link@example.com')
+    const response = await SELF.fetch('https://test.local/api/dashboard/branches', {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ regionId: `region_default_${tenant}`, name: '店铺 A' }),
+    })
+    const body = await response.json<{ branch: { slug: string; deliveryPeriod: string | null } }>()
+
+    expect(response.status).toBe(201)
+    expect(body.branch.slug).toMatch(/^store-[a-f0-9-]{36}$/)
+    expect(body.branch.deliveryPeriod).toBeNull()
+    const publicStore = await SELF.fetch(`https://test.local/api/public/automatic-store-link/main/${body.branch.slug}`)
+    expect(publicStore.status).toBe(200)
   })
 
   it('deletes only empty owned regions while preserving stores and catalog data', async () => {

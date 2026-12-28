@@ -71,6 +71,7 @@ export interface DashboardOrder {
   status: string
   totalSen: number
   createdAt: string
+  serviceSlots: Array<{ date: string; period: 'lunch' | 'dinner' | null }>
   customerName: string
   customerPhone: string
   remark: string | null
@@ -343,7 +344,7 @@ export function assignDashboardBranchPricingRule(branchId: string, pricingRuleId
   })
 }
 
-export function createDashboardBranch(input: { regionId: string; name: string; slug: string; address?: string | null; deliveryPeriod?: 'lunch' | 'dinner' | null; syncDefault: boolean; makeDefault: boolean }) {
+export function createDashboardBranch(input: { regionId: string; name: string; slug?: string; address?: string | null; deliveryPeriod?: 'lunch' | 'dinner' | null; syncDefault: boolean; makeDefault: boolean }) {
   return request<{ branch: DashboardBranch; syncedDefault: boolean }>('/dashboard/branches', { method: 'POST', body: JSON.stringify(input) })
 }
 

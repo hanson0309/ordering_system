@@ -37,11 +37,10 @@ describe('groupStoresForActiveRegion', () => {
 })
 
 describe('buildStoreCreationInput', () => {
-  it('binds a new store to the region card where it was created', () => {
-    expect(buildStoreCreationInput('region-a', '店铺 A', 'store-a', true, false)).toEqual({
+  it('binds a new store to its region without asking for a separate link or fixed period', () => {
+    expect(buildStoreCreationInput('region-a', '店铺 A', true, false)).toEqual({
       regionId: 'region-a',
       name: '店铺 A',
-      slug: 'store-a',
       syncDefault: true,
       makeDefault: false,
     })

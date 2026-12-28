@@ -201,7 +201,7 @@ dashboardRoutes.patch('/users/:userId', requirePlatformAdmin, async (c) => {
 const branchSchema = z.object({
   regionId: z.string().min(1),
   name: z.string().trim().min(1).max(120),
-  slug: z.string().trim().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  slug: z.string().trim().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
   address: z.string().trim().max(240).nullable().optional(),
   deliveryPeriod: z.enum(['lunch', 'dinner']).nullable().optional(),
   syncDefault: z.boolean().default(false),
@@ -421,16 +421,17 @@ dashboardRoutes.post('/branches', requireRole('admin'), async (c) => {
   const db = createDb(c.env)
   const [region] = await db.select({ id: regions.id }).from(regions).where(and(eq(regions.id, parsed.data.regionId), eq(regions.tenantId, tenantId))).limit(1)
   if (!region) return c.json({ error: 'not_found' }, 404)
-  const [existingSlug] = await db.select({ id: branches.id }).from(branches).where(and(eq(branches.regionId, parsed.data.regionId), eq(branches.slug, parsed.data.slug))).limit(1)
+  const branchId = newId('branch')
+  const slug = parsed.data.slug ?? `store-${branchId.slice('branch_'.length)}`
+  const [existingSlug] = await db.select({ id: branches.id }).from(branches).where(and(eq(branches.regionId, parsed.data.regionId), eq(branches.slug, slug))).limit(1)
   if (existingSlug) return c.json({ error: 'slug_taken' }, 409)
   const [existingDefault] = await db.select({ id: branches.id, pricingRuleId: branches.pricingRuleId }).from(branches).where(and(eq(branches.regionId, parsed.data.regionId), eq(branches.isDefault, true))).limit(1)
   const [defaultRule] = existingDefault?.pricingRuleId ? await db.select({ id: pricingRules.id }).from(pricingRules)
     .where(and(eq(pricingRules.id, existingDefault.pricingRuleId), eq(pricingRules.tenantId, tenantId), eq(pricingRules.isActive, true))).limit(1) : []
-  const branchId = newId('branch')
   const makeDefault = parsed.data.makeDefault || !existingDefault
   const statements: any[] = []
   if (makeDefault && existingDefault) statements.push(db.update(branches).set({ isDefault: false }).where(eq(branches.id, existingDefault.id)))
-  statements.push(db.insert(branches).values({ id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug: parsed.data.slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, pricingRuleId: defaultRule?.id ?? null, isDefault: makeDefault }))
+  statements.push(db.insert(branches).values({ id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, pricingRuleId: defaultRule?.id ?? null, isDefault: makeDefault }))
 
   if (parsed.data.syncDefault) {
     const sourceBranchId = existingDefault?.id ?? null
@@ -446,7 +447,7 @@ dashboardRoutes.post('/branches', requireRole('admin'), async (c) => {
     }
   }
   await db.batch(statements as [any, ...any[]])
-  return c.json({ branch: { id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug: parsed.data.slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, pricingRuleId: defaultRule?.id ?? null, isDefault: makeDefault }, syncedDefault: parsed.data.syncDefault }, 201)
+  return c.json({ branch: { id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, pricingRuleId: defaultRule?.id ?? null, isDefault: makeDefault }, syncedDefault: parsed.data.syncDefault }, 201)
 })
 
 dashboardRoutes.patch('/branches/:branchId', requireRole('admin'), async (c) => {
@@ -741,13 +742,30 @@ dashboardRoutes.get('/orders', async (c) => {
     .limit(limit)
     .offset(offset)
 
+  const itemDates = rows.length ? await db.select({
+    orderId: orderItems.orderId,
+    date: orderItems.serviceDateSnapshot,
+    period: orderItems.servicePeriodSnapshot,
+  }).from(orderItems).where(and(eq(orderItems.tenantId, tenantId), inArray(orderItems.orderId, rows.map((row) => row.id)))) : []
+  const slotsByOrder = new Map<string, Map<string, { date: string; period: 'lunch' | 'dinner' | null }>>()
+  for (const item of itemDates) {
+    if (!item.date) continue
+    if (!slotsByOrder.has(item.orderId)) slotsByOrder.set(item.orderId, new Map())
+    slotsByOrder.get(item.orderId)!.set(`${item.date}:${item.period ?? ''}`, { date: item.date, period: item.period })
+  }
+
   const [{ count }] = await db
     .select({ count: sql<number>`count(*)` })
     .from(orders)
     .where(predicate)
 
   return c.json({
-    orders: rows.map((row) => ({ ...row, hasPaymentReceipt: Boolean(row.hasPaymentReceipt) })),
+    orders: rows.map((row) => ({
+      ...row,
+      hasPaymentReceipt: Boolean(row.hasPaymentReceipt),
+      serviceSlots: [...(slotsByOrder.get(row.id)?.values() ?? [])].sort((a, b) =>
+        a.date.localeCompare(b.date) || (a.period === b.period ? 0 : a.period === 'lunch' ? -1 : 1)),
+    })),
     pagination: { limit, offset, total: Number(count ?? 0) },
   })
 })

@@ -3,11 +3,10 @@ import type { DashboardBranch, DashboardRegion } from './api'
 export function buildStoreCreationInput(
   regionId: string,
   name: string,
-  slug: string,
   syncDefault: boolean,
   makeDefault: boolean,
 ) {
-  return { regionId, name, slug, syncDefault, makeDefault }
+  return { regionId, name, syncDefault, makeDefault }
 }
 
 export function groupStoresByRegion(
