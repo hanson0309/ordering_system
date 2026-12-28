@@ -1,4 +1,4 @@
-export const allowedPublicPath = /^\/[^/]+\/menu\/[^/]+\/[^/]+(?:\/(?:cart|order\/[^/]+))?\/?$/
+export const allowedPublicPath = /^\/[^/]+\/menu\/[^/]+(?:\/[^/]+(?:\/(?:cart|order\/[^/]+))?)?\/?$/
 
 export const onRequest: PagesFunction = async ({ request, next }) => {
   const pathname = new URL(request.url).pathname

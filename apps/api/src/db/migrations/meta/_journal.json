@@ -148,6 +148,20 @@
       "when": 1797552000000,
       "tag": "0022_merge_period_stores",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798502400000,
+      "tag": "0023_region_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798502400001,
+      "tag": "0024_finalize_region_catalog",
+      "breakpoints": true
     }
   ]
 }

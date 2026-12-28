@@ -178,7 +178,7 @@ describe('tenant dashboard', () => {
     expect(oldLocationStore.status).toBe(404)
     expect(locationStore.status, await locationStore.clone().text()).toBe(200)
     await expect(locationStore.json()).resolves.toMatchObject({
-      name: 'Location Parent',
+      name: 'Main location',
       slug: 'location-parent',
       location: { slug: 'main-location', name: 'Main location' },
     })
@@ -202,7 +202,7 @@ describe('tenant dashboard', () => {
 
     const store = await SELF.fetch('https://test.local/api/public/upm-custom/main/default')
     expect(store.status).toBe(200)
-    await expect(store.json()).resolves.toMatchObject({ name: 'UPM', slug: 'upm-custom' })
+    await expect(store.json()).resolves.toMatchObject({ name: 'Default location', slug: 'upm-custom' })
 
     const oldStore = await SELF.fetch('https://test.local/api/public/old-store-name/main/default')
     expect(oldStore.status).toBe(404)

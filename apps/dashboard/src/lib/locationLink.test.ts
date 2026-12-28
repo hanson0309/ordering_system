@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { buildLocationLink } from './locationLink'
+import { buildLocationLink, buildRegionLink } from './locationLink'
 
 describe('buildLocationLink', () => {
+  it('offers one shareable link per region', () => {
+    expect(buildRegionLink('upmstore', 'upm', 'https://dashboard.example')).toBe('https://dashboard.example/upmstore/menu/upm')
+  })
   it('uses the account, region, and store slugs', () => {
     expect(buildLocationLink('upmstore', 'pj', 'kk', 'https://dashboard.example')).toBe('https://dashboard.example/upmstore/menu/pj/kk')
   })

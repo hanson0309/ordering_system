@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { authRoutes } from './routes/auth'
 import { membershipRoutes } from './routes/memberships'
-import { publicRoutes } from './routes/public'
+import { publicRegionRoutes, publicRoutes } from './routes/public'
 import { dashboardRoutes } from './routes/dashboard'
 import { kitchenRoutes } from './routes/kitchen'
 import { processDueNotifications } from './services/notifications'
@@ -36,6 +36,7 @@ app.route('/api', membershipRoutes)
 app.route('/api/dashboard/kitchen-summary', kitchenRoutes)
 app.route('/api/dashboard', dashboardRoutes)
 app.route('/api/public/:tenantSlug/:regionSlug/:storeSlug', publicRoutes)
+app.route('/api/public/:tenantSlug/:regionSlug', publicRegionRoutes)
 
 // Generic error handler: never leak stack traces, query details, or
 // another tenant's data in error responses.

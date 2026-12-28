@@ -1,8 +1,8 @@
 import { Hono } from 'hono'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNull, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { createDb } from '../db/client'
-import { branches, categories, orders, products, pricingRules, tenantSettings } from '../db/schema'
+import { branches, categories, orders, products, pricingRules, regions, tenants, tenantSettings } from '../db/schema'
 import { scoped } from '../repositories/scoped'
 import { resolvePublicTenant } from '../auth/middleware'
 import { createOrder, OrderValidationError } from '../services/orders'
@@ -11,6 +11,21 @@ import type { Env, AppVariables } from '../types'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
 
 export const publicRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>()
+export const publicRegionRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>()
+
+publicRegionRoutes.get('/', async (c) => {
+  const tenantSlug = c.req.param('tenantSlug')
+  const regionSlug = c.req.param('regionSlug')
+  if (!tenantSlug || !regionSlug) return c.json({ error: 'not_found' }, 404)
+  const db = createDb(c.env)
+  const [region] = await db.select({ id: regions.id, name: regions.name, tenantName: tenants.name })
+    .from(regions).innerJoin(tenants, and(eq(tenants.id, regions.tenantId), eq(tenants.status, 'active')))
+    .where(and(eq(tenants.slug, tenantSlug), eq(regions.slug, regionSlug))).limit(1)
+  if (!region) return c.json({ error: 'not_found' }, 404)
+  const stores = await db.select({ name: branches.name, slug: branches.slug })
+    .from(branches).where(eq(branches.regionId, region.id)).orderBy(asc(branches.name))
+  return c.json({ name: region.name, tenantName: region.tenantName, stores: stores.filter((store) => Boolean(store.slug)) })
+})
 
 publicRoutes.use('*', resolvePublicTenant)
 
@@ -66,7 +81,9 @@ publicRoutes.get('/categories', async (c) => {
   const rows = await db
     .select({ id: categories.id, name: categories.name, sortOrder: categories.sortOrder })
     .from(categories)
-    .where(scoped(categories, tenant.id, branch ? eq(categories.branchId, branch.id) : isNull(categories.branchId)))
+    .where(scoped(categories, tenant.id, branch
+      ? or(eq(categories.regionId, branch.regionId), and(isNull(categories.regionId), eq(categories.branchId, branch.id)))
+      : isNull(categories.branchId)))
     .orderBy(asc(categories.sortOrder))
 
   return c.json({ categories: rows })
@@ -96,11 +113,13 @@ publicRoutes.get('/products', async (c) => {
     })
     .from(products)
     .where(
-      scoped(products, tenant.id, and(eq(products.isPublic, true), eq(products.isAvailable, true), branch ? eq(products.branchId, branch.id) : isNull(products.branchId))),
+      scoped(products, tenant.id, and(eq(products.isPublic, true), eq(products.isAvailable, true), branch
+        ? or(eq(products.regionId, branch.regionId), and(isNull(products.regionId), eq(products.branchId, branch.id)))
+        : isNull(products.branchId))),
     )
 
   const ordinaryProducts = rows.filter((product) => !isScheduledMeal(product))
-  const scheduledRows = rows.filter(isScheduledMeal).filter((product) => !branch?.deliveryPeriod || product.servicePeriod === branch.deliveryPeriod)
+  const scheduledRows = rows.filter(isScheduledMeal)
   const weeklyRows = scheduledRows.filter(isWeeklyMeal)
   const now = new Date()
   const malaysiaToday = getMalaysiaDate(now)

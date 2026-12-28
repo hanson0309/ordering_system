@@ -129,6 +129,12 @@ export function getStore(storePath: string) {
   return request<StoreInfo>(storePath ? `/public/${storePath}` : '/public')
 }
 
+export function getRegion(tenantSlug: string, regionSlug: string) {
+  return request<{ name: string; tenantName: string; stores: { name: string; slug: string }[] }>(
+    `/public/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(regionSlug)}`,
+  )
+}
+
 export function getCategories(storePath: string) {
   return request<{ categories: Category[] }>(storePath ? `/public/${storePath}/categories` : '/public/categories')
 }

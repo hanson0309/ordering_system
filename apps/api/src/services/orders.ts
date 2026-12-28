@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { branches, customers, orderItems, orders, notificationJobs, products } from '../db/schema'
 import { scoped } from '../repositories/scoped'
 import { newId } from '../lib/id'
@@ -69,14 +69,17 @@ export async function createOrder(
   }
 
   const productIds = [...new Set(input.items.map((item) => item.productId))]
+  const [branch] = branchId ? await db.select({ deliveryPeriod: branches.deliveryPeriod, regionId: branches.regionId }).from(branches)
+    .where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId))).limit(1) : []
+  if (branchId && !branch) throw new OrderValidationError('invalid_branch')
   const productRows = await db
     .select()
     .from(products)
-    .where(scoped(products, tenantId, and(inArray(products.id, productIds), branchId ? eq(products.branchId, branchId) : isNull(products.branchId))))
+    .where(scoped(products, tenantId, and(inArray(products.id, productIds), branch
+      ? or(eq(products.regionId, branch.regionId), and(isNull(products.regionId), eq(products.branchId, branchId!)))
+      : isNull(products.branchId))))
 
   const productById = new Map(productRows.map((p) => [p.id, p]))
-  const [branch] = branchId ? await db.select({ deliveryPeriod: branches.deliveryPeriod }).from(branches)
-    .where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId))).limit(1) : []
   for (const id of productIds) {
     const product = productById.get(id)
     if (!product || !product.isPublic || !product.isAvailable) {
@@ -98,7 +101,6 @@ export async function createOrder(
     }
     let occurrence = product
     if (isWeeklyMeal(product)) {
-      if (branch?.deliveryPeriod && branch.deliveryPeriod !== product.servicePeriod) throw new OrderValidationError('invalid_scheduled_product')
       const selected = expandWeeklyProduct(product, malaysiaToday).find(meal => meal.serviceDate === item.serviceDate)
       if (!selected) throw new OrderValidationError('invalid_scheduled_product')
       occurrence = selected

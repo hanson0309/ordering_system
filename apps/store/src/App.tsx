@@ -3,10 +3,12 @@ import CartPage from './pages/CartPage'
 import OrderConfirmationPage from './pages/OrderConfirmationPage'
 import StoreLayout from './pages/StoreLayout'
 import StorePage from './pages/StorePage'
+import RegionPage from './pages/RegionPage'
 import { LanguageProvider } from './lib/i18n'
 
 export default function App() {
   return <LanguageProvider><BrowserRouter><Routes>
+    <Route path="/:slug/menu/:regionSlug" element={<RegionPage />} />
     <Route path="/:slug/menu/:regionSlug/:locationSlug" element={<StoreLayout />}>
       <Route index element={<StorePage />} />
       <Route path="cart" element={<CartPage />} />

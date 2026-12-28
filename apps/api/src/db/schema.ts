@@ -213,6 +213,7 @@ export const categories = sqliteTable('categories', {
     .notNull()
     .references(() => tenants.id),
   branchId: text('branch_id').references(() => branches.id),
+  regionId: text('region_id').references(() => regions.id),
   name: text('name').notNull(),
   sortOrder: integer('sort_order').notNull().default(0),
   createdAt: integer('created_at', { mode: 'timestamp' })
@@ -221,6 +222,7 @@ export const categories = sqliteTable('categories', {
 }, (table) => [
   index('categories_tenant_idx').on(table.tenantId),
   index('categories_branch_idx').on(table.tenantId, table.branchId),
+  index('categories_region_idx').on(table.tenantId, table.regionId),
 ])
 
 export const products = sqliteTable('products', {
@@ -229,6 +231,7 @@ export const products = sqliteTable('products', {
     .notNull()
     .references(() => tenants.id),
   branchId: text('branch_id').references(() => branches.id),
+  regionId: text('region_id').references(() => regions.id),
   categoryId: text('category_id').references(() => categories.id),
   name: text('name').notNull(),
   imageUrl: text('image_url'),
@@ -249,6 +252,7 @@ export const products = sqliteTable('products', {
 }, (table) => [
   index('products_tenant_idx').on(table.tenantId),
   index('products_branch_idx').on(table.tenantId, table.branchId),
+  index('products_region_idx').on(table.tenantId, table.regionId),
   index('products_tenant_category_idx').on(table.tenantId, table.categoryId),
 ])
 

@@ -345,28 +345,30 @@ dashboardRoutes.post('/branches', requireRole('admin'), async (c) => {
   if (!region) return c.json({ error: 'not_found' }, 404)
   const [existingSlug] = await db.select({ id: branches.id }).from(branches).where(and(eq(branches.regionId, parsed.data.regionId), eq(branches.slug, parsed.data.slug))).limit(1)
   if (existingSlug) return c.json({ error: 'slug_taken' }, 409)
-  const [existingDefault] = await db.select({ id: branches.id }).from(branches).where(and(eq(branches.regionId, parsed.data.regionId), eq(branches.isDefault, true))).limit(1)
+  const [existingDefault] = await db.select({ id: branches.id, pricingRuleId: branches.pricingRuleId }).from(branches).where(and(eq(branches.regionId, parsed.data.regionId), eq(branches.isDefault, true))).limit(1)
+  const [defaultRule] = existingDefault?.pricingRuleId ? await db.select({ id: pricingRules.id }).from(pricingRules)
+    .where(and(eq(pricingRules.id, existingDefault.pricingRuleId), eq(pricingRules.tenantId, tenantId), eq(pricingRules.isActive, true))).limit(1) : []
   const branchId = newId('branch')
   const makeDefault = parsed.data.makeDefault || !existingDefault
   const statements: any[] = []
   if (makeDefault && existingDefault) statements.push(db.update(branches).set({ isDefault: false }).where(eq(branches.id, existingDefault.id)))
-  statements.push(db.insert(branches).values({ id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug: parsed.data.slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, isDefault: makeDefault }))
+  statements.push(db.insert(branches).values({ id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug: parsed.data.slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, pricingRuleId: defaultRule?.id ?? null, isDefault: makeDefault }))
 
   if (parsed.data.syncDefault) {
     const sourceBranchId = existingDefault?.id ?? null
-    const sourceCategories = await db.select().from(categories).where(and(eq(categories.tenantId, tenantId), branchPredicate(categories, sourceBranchId)))
+    const sourceCategories = await db.select().from(categories).where(and(eq(categories.tenantId, tenantId), isNull(categories.regionId), branchPredicate(categories, sourceBranchId)))
     const categoryMap = new Map<string, string>()
     for (const category of sourceCategories) categoryMap.set(category.id, newId('cat'))
     for (const categoryRows of chunkRowsForParameterLimit(sourceCategories, 5)) {
       statements.push(db.insert(categories).values(categoryRows.map((category) => ({ id: categoryMap.get(category.id)!, tenantId, branchId, name: category.name, sortOrder: category.sortOrder }))))
     }
-    const sourceProducts = await db.select().from(products).where(and(eq(products.tenantId, tenantId), branchPredicate(products, sourceBranchId)))
+    const sourceProducts = await db.select().from(products).where(and(eq(products.tenantId, tenantId), isNull(products.regionId), branchPredicate(products, sourceBranchId)))
     for (const productRows of chunkRowsForParameterLimit(sourceProducts, 16)) {
       statements.push(db.insert(products).values(productRows.map((product) => ({ id: newId('prod'), tenantId, branchId, categoryId: product.categoryId ? categoryMap.get(product.categoryId) ?? null : null, name: product.name, imageUrl: product.imageUrl, priceSen: product.priceSen, addonConfig: product.addonConfig, kitchenCategory: product.kitchenCategory, isPublic: product.isPublic, isAvailable: product.isAvailable, serviceDate: product.serviceDate, servicePeriod: product.servicePeriod, orderCutoffAt: product.orderCutoffAt, weeklyDay: product.weeklyDay, weeklyCutoffTime: product.weeklyCutoffTime }))))
     }
   }
   await db.batch(statements as [any, ...any[]])
-  return c.json({ branch: { id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug: parsed.data.slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, isDefault: makeDefault }, syncedDefault: parsed.data.syncDefault }, 201)
+  return c.json({ branch: { id: branchId, tenantId, regionId: parsed.data.regionId, name: parsed.data.name, slug: parsed.data.slug, address: parsed.data.address ?? null, deliveryPeriod: parsed.data.deliveryPeriod ?? null, pricingRuleId: defaultRule?.id ?? null, isDefault: makeDefault }, syncedDefault: parsed.data.syncDefault }, 201)
 })
 
 dashboardRoutes.patch('/branches/:branchId', requireRole('admin'), async (c) => {
@@ -398,10 +400,10 @@ dashboardRoutes.delete('/branches/:branchId', requireRole('admin'), async (c) =>
 
   const branchCategories = await db.select({ id: categories.id })
     .from(categories)
-    .where(and(eq(categories.tenantId, tenantId), eq(categories.branchId, branchId)))
+    .where(and(eq(categories.tenantId, tenantId), eq(categories.branchId, branchId), isNull(categories.regionId)))
   const branchProducts = await db.select({ id: products.id, categoryId: products.categoryId })
     .from(products)
-    .where(and(eq(products.tenantId, tenantId), eq(products.branchId, branchId)))
+    .where(and(eq(products.tenantId, tenantId), eq(products.branchId, branchId), isNull(products.regionId)))
   const productIds = branchProducts.map((product) => product.id)
   const categoryIds = branchCategories.map((category) => category.id)
   const imageKeys = productIds.length > 0
@@ -411,6 +413,10 @@ dashboardRoutes.delete('/branches/:branchId', requireRole('admin'), async (c) =>
     : []
 
   const statements: any[] = []
+  statements.push(db.update(products).set({ branchId: null })
+    .where(and(eq(products.tenantId, tenantId), eq(products.branchId, branchId), eq(products.regionId, branch.regionId))))
+  statements.push(db.update(categories).set({ branchId: null })
+    .where(and(eq(categories.tenantId, tenantId), eq(categories.branchId, branchId), eq(categories.regionId, branch.regionId))))
   if (productIds.length > 0) {
     statements.push(db.delete(productImages).where(and(eq(productImages.tenantId, tenantId), inArray(productImages.productId, productIds))))
     statements.push(db.delete(scheduledMealPrices).where(and(eq(scheduledMealPrices.tenantId, tenantId), inArray(scheduledMealPrices.productId, productIds))))
@@ -531,6 +537,19 @@ async function resolveRegion(c: DashboardContext): Promise<{ id: string } | null
 
 function branchPredicate<T extends { branchId: any }>(table: T, branchId: string | null) {
   return branchId ? eq(table.branchId, branchId) : isNull(table.branchId)
+}
+
+async function resolveCatalogScope(c: DashboardContext) {
+  if (c.req.query('regionId')) {
+    const region = await resolveRegion(c)
+    return region === false ? false : { regionId: region?.id ?? null, branchId: null }
+  }
+  const branch = await resolveBranch(c)
+  return branch === false ? false : { regionId: null, branchId: branch?.id ?? null }
+}
+
+function catalogPredicate<T extends { branchId: any; regionId: any }>(table: T, scope: { regionId: string | null; branchId: string | null }) {
+  return scope.regionId ? eq(table.regionId, scope.regionId) : and(isNull(table.regionId), branchPredicate(table, scope.branchId))
 }
 
 function optionalOrderBranchPredicate<T extends { branchId: any }>(table: T, branchId: string | null) {
@@ -940,14 +959,13 @@ dashboardRoutes.post('/orders/:orderId/notification/retry', requireRole('staff')
 
 dashboardRoutes.get('/categories', async (c) => {
   const tenantId = c.get('tenant').tenantId
-  const branch = await resolveBranch(c)
-  if (branch === false) return c.json({ error: 'not_found' }, 404)
-  const branchId = branch?.id ?? null
+  const scope = await resolveCatalogScope(c)
+  if (scope === false) return c.json({ error: 'not_found' }, 404)
   const db = createDb(c.env)
   const rows = await db
     .select({ id: categories.id, name: categories.name, sortOrder: categories.sortOrder })
     .from(categories)
-    .where(scoped(categories, tenantId, branchPredicate(categories, branchId)))
+    .where(scoped(categories, tenantId, catalogPredicate(categories, scope)))
     .orderBy(asc(categories.sortOrder), asc(categories.name))
   return c.json({ categories: rows })
 })
@@ -958,39 +976,39 @@ dashboardRoutes.post('/categories', requireRole('admin'), async (c) => {
   const parsed = categorySchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
   const tenantId = c.get('tenant').tenantId
-  const branch = await resolveBranch(c)
-  if (branch === false) return c.json({ error: 'not_found' }, 404)
+  const scope = await resolveCatalogScope(c)
+  if (scope === false) return c.json({ error: 'not_found' }, 404)
   const id = newId('cat')
-  await createDb(c.env).insert(categories).values({ id, tenantId, branchId: branch?.id ?? null, ...parsed.data })
-  return c.json({ category: { id, tenantId, branchId: branch?.id ?? null, ...parsed.data } }, 201)
+  await createDb(c.env).insert(categories).values({ id, tenantId, ...scope, ...parsed.data })
+  return c.json({ category: { id, tenantId, ...scope, ...parsed.data } }, 201)
 })
 
 dashboardRoutes.patch('/categories/:categoryId', requireRole('admin'), async (c) => {
   const parsed = categorySchema.partial().safeParse(await c.req.json().catch(() => null))
   if (!parsed.success || Object.keys(parsed.data).length === 0) return c.json({ error: 'invalid_input' }, 400)
   const tenantId = c.get('tenant').tenantId
-  const branch = await resolveBranch(c)
-  if (branch === false) return c.json({ error: 'not_found' }, 404)
+  const scope = await resolveCatalogScope(c)
+  if (scope === false) return c.json({ error: 'not_found' }, 404)
   const categoryId = c.req.param('categoryId')
   const result = await createDb(c.env)
     .update(categories)
     .set(parsed.data)
-    .where(scoped(categories, tenantId, and(branchPredicate(categories, branch?.id ?? null), eq(categories.id, categoryId))))
+    .where(scoped(categories, tenantId, and(catalogPredicate(categories, scope), eq(categories.id, categoryId))))
   if (result.meta?.changes !== 1) return c.json({ error: 'not_found' }, 404)
   return c.json({ categoryId, ...parsed.data })
 })
 
 dashboardRoutes.delete('/categories/:categoryId', requireRole('admin'), async (c) => {
   const tenantId = c.get('tenant').tenantId
-  const branch = await resolveBranch(c)
-  if (branch === false) return c.json({ error: 'not_found' }, 404)
+  const scope = await resolveCatalogScope(c)
+  if (scope === false) return c.json({ error: 'not_found' }, 404)
   const categoryId = c.req.param('categoryId')
   const db = createDb(c.env)
-  const categoryScope = scoped(categories, tenantId, and(branchPredicate(categories, branch?.id ?? null), eq(categories.id, categoryId)))
+  const categoryScope = scoped(categories, tenantId, and(catalogPredicate(categories, scope), eq(categories.id, categoryId)))
   const [category] = await db.select({ id: categories.id }).from(categories).where(categoryScope).limit(1)
   if (!category) return c.json({ error: 'not_found' }, 404)
 
-  const productScope = scoped(products, tenantId, and(branchPredicate(products, branch?.id ?? null), eq(products.categoryId, categoryId)))
+  const productScope = scoped(products, tenantId, and(catalogPredicate(products, scope), eq(products.categoryId, categoryId)))
   const [, deletedCategory] = await db.batch([
     db.update(products).set({ categoryId: null }).where(productScope),
     db.delete(categories).where(categoryScope),
@@ -1001,9 +1019,8 @@ dashboardRoutes.delete('/categories/:categoryId', requireRole('admin'), async (c
 
 dashboardRoutes.get('/products', async (c) => {
   const tenantId = c.get('tenant').tenantId
-  const branch = await resolveBranch(c)
-  if (branch === false) return c.json({ error: 'not_found' }, 404)
-  const branchId = branch?.id ?? null
+  const scope = await resolveCatalogScope(c)
+  if (scope === false) return c.json({ error: 'not_found' }, 404)
   const db = createDb(c.env)
   const rows = await db
     .select({
@@ -1026,9 +1043,9 @@ dashboardRoutes.get('/products', async (c) => {
     .from(products)
     .leftJoin(
       categories,
-      and(eq(categories.id, products.categoryId), eq(categories.tenantId, tenantId), branchPredicate(categories, branchId)),
+      and(eq(categories.id, products.categoryId), eq(categories.tenantId, tenantId), catalogPredicate(categories, scope)),
     )
-    .where(scoped(products, tenantId, branchPredicate(products, branchId)))
+    .where(scoped(products, tenantId, catalogPredicate(products, scope)))
     .orderBy(asc(products.name))
   const prices = rows.length
     ? await db.select({ productId: scheduledMealPrices.productId, pricingRuleId: scheduledMealPrices.pricingRuleId, priceSen: scheduledMealPrices.priceSen })
@@ -1082,16 +1099,26 @@ function normalizeEmptyScheduleFields(body: unknown) {
   return normalized
 }
 
-async function buildScheduledMealValues(db: ReturnType<typeof createDb>, tenantId: string, branchId: string | null, data: z.infer<typeof productSchema>) {
+async function buildScheduledMealValues(db: ReturnType<typeof createDb>, tenantId: string, scope: { regionId: string | null; branchId: string | null }, data: z.infer<typeof productSchema>) {
   if (data.kind === 'add_on') return { serviceDate: null, servicePeriod: null, orderCutoffAt: null, weeklyDay: null, weeklyCutoffTime: null }
+  if (!scope.regionId && !scope.branchId) return null
   const recurring = data.kind === 'recurring_meal'
   if ((!recurring && data.kind !== 'scheduled_meal') || !data.servicePeriod) return null
   if (recurring ? data.weeklyDay === undefined || !data.weeklyCutoffTime : !data.serviceDate || !data.cutoffMalaysiaTime) return null
 
-  const [branchRule] = branchId
-    ? await db.select({ id: pricingRules.id }).from(pricingRules).innerJoin(branches, eq(branches.pricingRuleId, pricingRules.id))
-      .where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId), eq(pricingRules.tenantId, tenantId), eq(pricingRules.isActive, true))).limit(1)
-    : []
+  if (scope.regionId) {
+    const stores = await db.select({ ruleId: pricingRules.id }).from(branches)
+      .leftJoin(pricingRules, and(eq(pricingRules.id, branches.pricingRuleId), eq(pricingRules.tenantId, tenantId), eq(pricingRules.isActive, true)))
+      .where(and(eq(branches.tenantId, tenantId), eq(branches.regionId, scope.regionId)))
+    if (!stores.length || stores.some((store) => !store.ruleId)) return null
+  }
+
+  const [branchRule] = await db.select({ id: pricingRules.id }).from(pricingRules).innerJoin(branches, eq(branches.pricingRuleId, pricingRules.id))
+    .where(and(
+      eq(branches.tenantId, tenantId),
+      scope.regionId ? eq(branches.regionId, scope.regionId) : scope.branchId ? eq(branches.id, scope.branchId) : undefined,
+      eq(pricingRules.tenantId, tenantId), eq(pricingRules.isActive, true),
+    )).limit(1)
   if (!branchRule) return null
 
   try {
@@ -1109,12 +1136,12 @@ async function buildScheduledMealValues(db: ReturnType<typeof createDb>, tenantI
 
 async function ensureCategory(c: DashboardContext, categoryId: string | null | undefined, tenantId: string) {
   if (categoryId === undefined || categoryId === null) return true
-  const branch = await resolveBranch(c)
-  if (branch === false) return false
+  const scope = await resolveCatalogScope(c)
+  if (scope === false) return false
   const [category] = await createDb(c.env)
     .select({ id: categories.id })
     .from(categories)
-    .where(scoped(categories, tenantId, and(branchPredicate(categories, branch?.id ?? null), eq(categories.id, categoryId))))
+    .where(scoped(categories, tenantId, and(catalogPredicate(categories, scope), eq(categories.id, categoryId))))
     .limit(1)
   return Boolean(category)
 }
@@ -1123,17 +1150,17 @@ dashboardRoutes.post('/products', requireRole('admin'), async (c) => {
   const parsed = productSchema.safeParse(normalizeEmptyScheduleFields(await c.req.json().catch(() => null)))
   if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
   const tenantId = c.get('tenant').tenantId
-  const branch = await resolveBranch(c)
-  if (branch === false) return c.json({ error: 'not_found' }, 404)
+  const scope = await resolveCatalogScope(c)
+  if (scope === false) return c.json({ error: 'not_found' }, 404)
   if (!(await ensureCategory(c, parsed.data.categoryId, tenantId))) return c.json({ error: 'invalid_category' }, 400)
   const db = createDb(c.env)
-  const schedule = await buildScheduledMealValues(db, tenantId, branch?.id ?? null, parsed.data)
+  const schedule = await buildScheduledMealValues(db, tenantId, scope, parsed.data)
   if (parsed.data.kind && parsed.data.kind !== 'add_on' && !schedule) return c.json({ error: 'invalid_scheduled_meal' }, 400)
   const id = newId('prod')
   const values = {
     id,
     tenantId,
-    branchId: branch?.id ?? null,
+    ...scope,
     name: parsed.data.name,
     imageUrl: parsed.data.imageUrl ?? null,
     priceSen: parsed.data.priceSen,
@@ -1156,13 +1183,13 @@ dashboardRoutes.patch('/products/:productId', requireRole('admin'), async (c) =>
   const parsed = productSchema.partial().safeParse(normalizeEmptyScheduleFields(await c.req.json().catch(() => null)))
   if (!parsed.success || Object.keys(parsed.data).length === 0) return c.json({ error: 'invalid_input' }, 400)
   const tenantId = c.get('tenant').tenantId
-  const branch = await resolveBranch(c)
-  if (branch === false) return c.json({ error: 'not_found' }, 404)
+  const scope = await resolveCatalogScope(c)
+  if (scope === false) return c.json({ error: 'not_found' }, 404)
   const productId = c.req.param('productId')
   if (!(await ensureCategory(c, parsed.data.categoryId, tenantId))) return c.json({ error: 'invalid_category' }, 400)
   const db = createDb(c.env)
   const schedule = parsed.data.kind
-    ? await buildScheduledMealValues(db, tenantId, branch?.id ?? null, parsed.data as z.infer<typeof productSchema>)
+    ? await buildScheduledMealValues(db, tenantId, scope, parsed.data as z.infer<typeof productSchema>)
     : undefined
   if (parsed.data.kind && parsed.data.kind !== 'add_on' && !schedule) return c.json({ error: 'invalid_scheduled_meal' }, 400)
   const { kind: _kind, cutoffMalaysiaTime: _cutoffMalaysiaTime, rulePrices: _rulePrices, ...productData } = parsed.data
@@ -1178,18 +1205,18 @@ dashboardRoutes.patch('/products/:productId', requireRole('admin'), async (c) =>
         weeklyCutoffTime: schedule.weeklyCutoffTime,
       } : {}),
     })
-    .where(scoped(products, tenantId, and(branchPredicate(products, branch?.id ?? null), eq(products.id, productId))))
+    .where(scoped(products, tenantId, and(catalogPredicate(products, scope), eq(products.id, productId))))
   if (result.meta?.changes !== 1) return c.json({ error: 'not_found' }, 404)
   return c.json({ productId, ...parsed.data })
 })
 
 dashboardRoutes.delete('/products/:productId', requireRole('admin'), async (c) => {
   const tenantId = c.get('tenant').tenantId
-  const branch = await resolveBranch(c)
-  if (branch === false) return c.json({ error: 'not_found' }, 404)
+  const scope = await resolveCatalogScope(c)
+  if (scope === false) return c.json({ error: 'not_found' }, 404)
   const productId = c.req.param('productId')
   const db = createDb(c.env)
-  const productScope = scoped(products, tenantId, and(branchPredicate(products, branch?.id ?? null), eq(products.id, productId)))
+  const productScope = scoped(products, tenantId, and(catalogPredicate(products, scope), eq(products.id, productId)))
   const [product] = await db.select({ id: products.id }).from(products).where(productScope).limit(1)
   if (!product) return c.json({ error: 'not_found' }, 404)
 

@@ -66,7 +66,7 @@ import type {
 } from '../lib/api'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { compressImage } from '../lib/image'
-import { buildLocationLink } from '../lib/locationLink'
+import { buildRegionLink } from '../lib/locationLink'
 import { generateStoreQrDataUrl } from '../lib/storeQr'
 import { selectBranchId } from '../lib/branchSelection'
 import { buildStoreCreationInput, groupStoresForActiveRegion } from '../lib/storeManagement'
@@ -144,8 +144,8 @@ export default function DashboardPage() {
       const [summaryRes, ordersRes, productsRes, categoriesRes, settingsRes, usersRes, pricingRulesRes] = await Promise.all([
         getDashboardSummary(null, analyticsPeriod, selectedRegionId),
         getDashboardOrders({ limit: 50, regionId: selectedRegionId }),
-        getDashboardProducts(selectedBranchId),
-        getDashboardCategories(selectedBranchId),
+        getDashboardProducts(selectedRegionId),
+        getDashboardCategories(selectedRegionId),
         getDashboardSettings(),
         orgs.isPlatformAdmin ? getDashboardUsers() : Promise.resolve({ users: [] as DashboardUser[] }),
         getDashboardPricingRules(),
@@ -296,7 +296,7 @@ export default function DashboardPage() {
           {newOrderCount > 0 && <button type="button" onClick={() => { setNewOrderCount(0); setTab('orders') }} className="mb-4 w-full rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm font-medium text-amber-900">{t('There are {count} new orders. Click to view.', { count: newOrderCount })}</button>}
           {tab === 'overview' && <Overview summary={summary} period={analyticsPeriod} analyticsLoading={analyticsLoading} onPeriodChange={handleAnalyticsPeriodChange} orders={orders} onRetryNotification={handleRetryNotification} />}
           {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} regionId={activeRegionId} canManage={canManageCatalog} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} onRetryNotification={handleRetryNotification} /></div>}
-          {tab === 'catalog' && <Catalog products={products} categories={categories} pricingRules={pricingRules} branchId={activeBranchId} canManage={canManageCatalog} onCreated={loadDashboard} />}
+          {tab === 'catalog' && <Catalog key={activeRegionId} regionName={regions.find((region) => region.id === activeRegionId)?.name ?? ''} products={products} categories={categories} pricingRules={pricingRules} regionId={activeRegionId} canManage={canManageCatalog && Boolean(activeRegionId)} onCreated={loadDashboard} />}
           {tab === 'stores' && <Stores tenantSlug={activeOrganization.slug} regions={regions} activeRegionId={activeRegionId} allBranches={allBranches} pricingRules={pricingRules} canManage={canManageCatalog} onBranchesChanged={loadDashboard} />}
           {tab === 'settings' && <div className="space-y-6"><Settings settings={settings} canManage={canManageCatalog} onSaved={loadDashboard} />{isPlatformAdmin && <WhatsAppSettings />}</div>}
           {tab === 'users' && isPlatformAdmin && <Users users={dashboardUsers} onCreated={loadDashboard} />}
@@ -335,8 +335,7 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
   const [regionSlug, setRegionSlug] = useState('')
   const [editingName, setEditingName] = useState<{ type: 'region' | 'branch'; id: string } | null>(null)
   const [nameDraft, setNameDraft] = useState('')
-  const [syncDefault, setSyncDefault] = useState(true)
-  const [copiedBranchId, setCopiedBranchId] = useState<string | null>(null)
+  const [copiedRegionId, setCopiedRegionId] = useState<string | null>(null)
   const [qrStore, setQrStore] = useState<{ name: string; url: string } | null>(null)
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
   const [qrLoading, setQrLoading] = useState(false)
@@ -374,7 +373,7 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
   async function createBranch(event: FormEvent, regionId: string, regionStoreCount: number) {
     event.preventDefault(); setSaving(true); setError(null)
     const draft = branchDrafts[regionId] ?? { name: '', slug: '' }
-    try { await createDashboardBranch({ ...buildStoreCreationInput(regionId, draft.name.trim(), draft.slug.trim().toLowerCase(), syncDefault, regionStoreCount === 0), deliveryPeriod: newDeliveryPeriod || null }); setBranchDrafts((current) => ({ ...current, [regionId]: { name: '', slug: '' } })); await onBranchesChanged() } catch (err) { setError(err instanceof ApiError && err.code === 'slug_taken' ? t('Store link is already in use.') : t('Store creation failed.')) } finally { setSaving(false) }
+    try { await createDashboardBranch({ ...buildStoreCreationInput(regionId, draft.name.trim(), draft.slug.trim().toLowerCase(), false, regionStoreCount === 0), deliveryPeriod: newDeliveryPeriod || null }); setBranchDrafts((current) => ({ ...current, [regionId]: { name: '', slug: '' } })); await onBranchesChanged() } catch (err) { setError(err instanceof ApiError && err.code === 'slug_taken' ? t('Store link is already in use.') : t('Store creation failed.')) } finally { setSaving(false) }
   }
 
   async function createRegion(event: FormEvent) {
@@ -415,7 +414,7 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
   }
 
   async function removeBranch(branch: DashboardBranch) {
-    if (!window.confirm(t('Delete store "{name}"? This removes its menu and cannot be undone.', { name: branch.name }))) return
+    if (!window.confirm(t('Delete store "{name}"?', { name: branch.name }))) return
     setSaving(true); setError(null)
     try {
       await deleteDashboardBranch(branch.id)
@@ -425,14 +424,11 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
     } finally { setSaving(false) }
   }
 
-  async function copyStoreLink(branch: DashboardBranch) {
-    if (!branch.slug) return
+  async function copyRegionLink(region: DashboardRegion) {
     try {
-      const regionSlug = regions.find((region) => region.id === branch.regionId)?.slug
-      if (!regionSlug) return
-      await navigator.clipboard.writeText(buildLocationLink(tenantSlug, regionSlug, branch.slug))
-      setCopiedBranchId(branch.id)
-      window.setTimeout(() => setCopiedBranchId((current) => current === branch.id ? null : current), 1800)
+      await navigator.clipboard.writeText(buildRegionLink(tenantSlug, region.slug))
+      setCopiedRegionId(region.id)
+      window.setTimeout(() => setCopiedRegionId((current) => current === region.id ? null : current), 1800)
     } catch {
       setError(t('Could not copy link.'))
     }
@@ -474,10 +470,22 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
       <div className="mt-5 space-y-4">
         {regionViews.map(({ region, stores, isActive }) => <section key={region.id} className={`rounded-xl border p-4 ${isActive ? 'border-slate-400 bg-slate-50/60' : 'border-slate-200 bg-white'}`}>
           <div className="flex flex-wrap items-baseline justify-between gap-2"><div className="flex flex-wrap items-center gap-2">{editingName?.type === 'region' && editingName.id === region.id ? <form onSubmit={(event) => void saveName(event)} className="flex flex-wrap items-center gap-2"><input autoFocus required maxLength={120} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} aria-label={t('Region name')} className="rounded border border-slate-300 px-2 py-1.5 text-sm" /><button type="submit" disabled={saving || !nameDraft.trim()} className="rounded border border-slate-300 px-2 py-1.5 text-xs disabled:opacity-50">{t('Save changes')}</button><button type="button" disabled={saving} onClick={() => setEditingName(null)} className="rounded border border-slate-300 px-2 py-1.5 text-xs">{t('Cancel')}</button></form> : <><h3 className="font-semibold text-slate-950">{region.name}</h3>{canManage && <button type="button" onClick={() => beginNameEdit('region', region.id, region.name)} className="text-xs font-medium text-slate-600 hover:text-slate-950">{t('Edit')}</button>}</>} </div><span className="text-xs text-slate-400">/{region.slug}</span></div>
-          <div className="mt-3 space-y-2">
-            {stores.length > 0 ? stores.map((branch) => { const link = branch.slug ? buildLocationLink(tenantSlug, region.slug, branch.slug) : ''; return <div key={branch.id} className="rounded-lg border border-slate-200 bg-white p-3"><div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0">{editingName?.type === 'branch' && editingName.id === branch.id ? <form onSubmit={(event) => void saveName(event)} className="flex flex-wrap items-center gap-2"><input autoFocus required maxLength={120} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} aria-label={t('Store name')} className="min-w-0 rounded border border-slate-300 px-2 py-1.5 text-sm" /><button type="submit" disabled={saving || !nameDraft.trim()} className="rounded border border-slate-300 px-2 py-1.5 text-xs disabled:opacity-50">{t('Save changes')}</button><button type="button" disabled={saving} onClick={() => setEditingName(null)} className="rounded border border-slate-300 px-2 py-1.5 text-xs">{t('Cancel')}</button></form> : <div className="flex items-center gap-2"><p className="font-medium text-slate-900">{branch.name}</p>{canManage && <button type="button" onClick={() => beginNameEdit('branch', branch.id, branch.name)} className="text-xs font-medium text-slate-600 hover:text-slate-950">{t('Edit')}</button>}</div>}<p className="truncate text-xs text-slate-500">{link}</p></div><div className="flex items-center gap-2"><a href={link} target="_blank" rel="noreferrer" className="rounded-lg border border-slate-300 px-3 py-2 text-xs">{t('Open store')}</a><button type="button" onClick={() => void copyStoreLink(branch)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs">{copiedBranchId === branch.id ? t('Copied') : t('Copy link')}</button><button type="button" disabled={!link} onClick={() => openStoreQr(branch.name, link)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs disabled:opacity-50">{t('QR code')}</button>{canManage && <button type="button" disabled={saving} onClick={() => void removeBranch(branch)} className="rounded-lg border border-red-200 px-3 py-2 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50">{t('Delete store')}</button>}</div></div><div className="mt-3 flex flex-wrap items-center gap-3">{branch.hasPaymentQr && <img src={`/api/dashboard/branches/${branch.id}/payment-qr`} alt={t('Payment QR code')} className="h-16 w-16 rounded border border-slate-200 object-contain p-1" />}<label className="cursor-pointer rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium hover:bg-slate-50">{branch.hasPaymentQr ? t('Change payment QR') : t('Upload payment QR')}<input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => void uploadQr(branch.id, event.target.files?.[0])} /></label>{branch.hasPaymentQr && <button type="button" onClick={() => void removeQr(branch.id)} className="text-xs text-red-600">{t('Remove payment QR')}</button>}{canManage && <label className="ml-auto text-xs font-medium text-slate-600">Price rule <select value={branch.pricingRuleId ?? ''} disabled={saving} onChange={(event) => void changeBranchRule(branch.id, event.target.value)} className="ml-2 rounded border border-slate-300 bg-white px-2 py-1.5"><option value="">Not set</option>{pricingRules.filter((rule) => rule.isActive).map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}</select></label>}</div></div> }) : <p className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-sm text-slate-500">{t('No stores in this region yet.')}</p>}
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4">
+            <span className="min-w-0 flex-1 break-all text-xs text-slate-600">{buildRegionLink(tenantSlug, region.slug)}</span>
+            <a href={buildRegionLink(tenantSlug, region.slug)} target="_blank" rel="noreferrer" className="rounded border border-slate-300 px-3 py-2 text-xs">{t('Open store')}</a>
+            <button type="button" onClick={() => void copyRegionLink(region)} className="rounded border border-slate-300 px-3 py-2 text-xs">{copiedRegionId === region.id ? t('Copied') : t('Copy link')}</button>
+            <button type="button" onClick={() => openStoreQr(region.name, buildRegionLink(tenantSlug, region.slug))} className="rounded border border-slate-300 px-3 py-2 text-xs">{t('QR code')}</button>
           </div>
-          {canManage && <form onSubmit={(event) => void createBranch(event, region.id, stores.length)} className="mt-4 border-t border-slate-200 pt-4"><div className="grid gap-3 sm:grid-cols-2"><input required value={branchDrafts[region.id]?.name ?? ''} onChange={(event) => setBranchDrafts((current) => ({ ...current, [region.id]: { ...current[region.id], name: event.target.value, slug: current[region.id]?.slug ?? '' } }))} placeholder={t('Store name')} className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><input required value={branchDrafts[region.id]?.slug ?? ''} onChange={(event) => setBranchDrafts((current) => ({ ...current, [region.id]: { ...current[region.id], name: current[region.id]?.name ?? '', slug: event.target.value } }))} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder={t('store-link')} className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><select aria-label="Delivery period" value={newDeliveryPeriod} onChange={(event) => setNewDeliveryPeriod(event.target.value as 'lunch' | 'dinner' | '')} className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"><option value="">Any meal period</option><option value="lunch">Morning / lunch</option><option value="dinner">Afternoon / dinner</option></select></div><label className="mt-3 flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={syncDefault} onChange={(event) => setSyncDefault(event.target.checked)} />{t('Copy the default menu once')}</label><button type="submit" disabled={saving || !branchDrafts[region.id]?.name.trim() || !branchDrafts[region.id]?.slug.trim()} className="mt-3 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{t('Add store')}</button></form>}
+          <div className="mt-3 space-y-2">
+            {stores.length > 0 ? stores.map((branch) => <div key={branch.id} className="rounded-lg border border-slate-200 bg-white p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {editingName?.type === 'branch' && editingName.id === branch.id ? <form onSubmit={(event) => void saveName(event)} className="flex flex-wrap items-center gap-2"><input autoFocus required maxLength={120} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} aria-label={t('Store name')} className="min-w-0 rounded border border-slate-300 px-2 py-1.5 text-sm" /><button type="submit" disabled={saving || !nameDraft.trim()} className="rounded border border-slate-300 px-2 py-1.5 text-xs disabled:opacity-50">{t('Save changes')}</button><button type="button" disabled={saving} onClick={() => setEditingName(null)} className="rounded border border-slate-300 px-2 py-1.5 text-xs">{t('Cancel')}</button></form> : <div className="flex items-center gap-2"><p className="font-medium text-slate-900">{branch.name}</p>{canManage && <button type="button" onClick={() => beginNameEdit('branch', branch.id, branch.name)} className="text-xs font-medium text-slate-600 hover:text-slate-950">{t('Edit')}</button>}</div>}
+                {canManage && <button type="button" disabled={saving} onClick={() => void removeBranch(branch)} className="rounded border border-red-200 px-3 py-2 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50">{t('Delete store')}</button>}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-3">{branch.hasPaymentQr && <img src={`/api/dashboard/branches/${branch.id}/payment-qr`} alt={t('Payment QR code')} className="h-16 w-16 rounded border border-slate-200 object-contain p-1" />}<label className="cursor-pointer rounded border border-slate-300 px-3 py-2 text-xs font-medium hover:bg-slate-50">{branch.hasPaymentQr ? t('Change payment QR') : t('Upload payment QR')}<input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => void uploadQr(branch.id, event.target.files?.[0])} /></label>{branch.hasPaymentQr && <button type="button" onClick={() => void removeQr(branch.id)} className="text-xs text-red-600">{t('Remove payment QR')}</button>}{canManage && <label className="ml-auto text-xs font-medium text-slate-600">Price rule <select value={branch.pricingRuleId ?? ''} disabled={saving} onChange={(event) => void changeBranchRule(branch.id, event.target.value)} className="ml-2 rounded border border-slate-300 bg-white px-2 py-1.5"><option value="">Not set</option>{pricingRules.filter((rule) => rule.isActive).map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}</select></label>}</div>
+            </div>) : <p className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-sm text-slate-500">{t('No stores in this region yet.')}</p>}
+          </div>
+          {canManage && <form onSubmit={(event) => void createBranch(event, region.id, stores.length)} className="mt-4 border-t border-slate-200 pt-4"><div className="grid gap-3 sm:grid-cols-2"><input required value={branchDrafts[region.id]?.name ?? ''} onChange={(event) => setBranchDrafts((current) => ({ ...current, [region.id]: { ...current[region.id], name: event.target.value, slug: current[region.id]?.slug ?? '' } }))} placeholder={t('Store name')} className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><input required value={branchDrafts[region.id]?.slug ?? ''} onChange={(event) => setBranchDrafts((current) => ({ ...current, [region.id]: { ...current[region.id], name: current[region.id]?.name ?? '', slug: event.target.value } }))} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder={t('store-link')} className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><select aria-label="Delivery period" value={newDeliveryPeriod} onChange={(event) => setNewDeliveryPeriod(event.target.value as 'lunch' | 'dinner' | '')} className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"><option value="">Any meal period</option><option value="lunch">Morning / lunch</option><option value="dinner">Afternoon / dinner</option></select></div><button type="submit" disabled={saving || !branchDrafts[region.id]?.name.trim() || !branchDrafts[region.id]?.slug.trim()} className="mt-3 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{t('Add store')}</button></form>}
         </section>)}
       </div>
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
@@ -487,7 +495,7 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
   </div>
 }
 
-function Catalog({ products, categories, pricingRules, branchId, canManage, onCreated }: { products: DashboardProduct[]; categories: DashboardCategory[]; pricingRules: DashboardPricingRule[]; branchId: string | null; canManage: boolean; onCreated: () => Promise<void> }) {
+function Catalog({ products, categories, pricingRules, regionId, regionName, canManage, onCreated }: { products: DashboardProduct[]; categories: DashboardCategory[]; pricingRules: DashboardPricingRule[]; regionId: string | null; regionName: string; canManage: boolean; onCreated: () => Promise<void> }) {
   const { t } = useLanguage()
   const [productName, setProductName] = useState('')
   const [price, setPrice] = useState('')
@@ -523,7 +531,7 @@ function Catalog({ products, categories, pricingRules, branchId, canManage, onCr
   async function addCategory(event: FormEvent) {
     event.preventDefault()
     setSaving(true); setError(null)
-    try { await createDashboardCategory({ name: categoryName.trim(), branchId }); setCategoryName(''); await onCreated() } catch { setError(t('Category creation failed.')) } finally { setSaving(false) }
+    try { await createDashboardCategory({ name: categoryName.trim(), regionId }); setCategoryName(''); await onCreated() } catch { setError(t('Category creation failed.')) } finally { setSaving(false) }
   }
 
   async function deleteCategory(category: DashboardCategory) {
@@ -531,7 +539,7 @@ function Catalog({ products, categories, pricingRules, branchId, canManage, onCr
     setSaving(true)
     setError(null)
     try {
-      await deleteDashboardCategory(category.id, branchId)
+      await deleteDashboardCategory(category.id, regionId)
       await onCreated()
     } catch {
       setError(t('Category deletion failed.'))
@@ -546,18 +554,18 @@ function Catalog({ products, categories, pricingRules, branchId, canManage, onCr
     const scheduleError = validateScheduledMealDraft({ kind, serviceDate, servicePeriod, cutoffMalaysiaTime, weeklyDay, weeklyCutoffTime })
     if (scheduleError) { setError(scheduleError); return }
     setSaving(true); setError(null)
-    try { await createDashboardProduct({ name: productName.trim(), imageUrl, priceSen, kitchenCategory: kitchenCategory || (kind === 'add_on' ? null : 'meal'), categoryId: categoryId || null, isPublic: true, isAvailable: true, kind, serviceDate: kind === 'scheduled_meal' ? serviceDate : undefined, servicePeriod, cutoffMalaysiaTime, weeklyDay: kind === 'recurring_meal' ? weeklyDay : undefined, weeklyCutoffTime: kind === 'recurring_meal' ? weeklyCutoffTime : undefined, addonConfig: kind === 'add_on' ? undefined : getProductAddonConfig(newAddonConfig), branchId }); setProductName(''); setPrice(''); setCategoryId(''); setImageUrl(null); setServiceDate(''); setNewAddonConfig({ groups: [] }); setKitchenCategory(''); await onCreated() } catch (err) { setError(err instanceof ApiError && err.code === 'invalid_scheduled_meal' ? 'Assign an active price rule to this location before publishing a meal.' : t('Product creation failed.')) } finally { setSaving(false) }
+    try { await createDashboardProduct({ name: productName.trim(), imageUrl, priceSen, kitchenCategory: kitchenCategory || (kind === 'add_on' ? null : 'meal'), categoryId: categoryId || null, isPublic: true, isAvailable: true, kind, serviceDate: kind === 'scheduled_meal' ? serviceDate : undefined, servicePeriod, cutoffMalaysiaTime, weeklyDay: kind === 'recurring_meal' ? weeklyDay : undefined, weeklyCutoffTime: kind === 'recurring_meal' ? weeklyCutoffTime : undefined, addonConfig: kind === 'add_on' ? undefined : getProductAddonConfig(newAddonConfig), regionId }); setProductName(''); setPrice(''); setCategoryId(''); setImageUrl(null); setServiceDate(''); setNewAddonConfig({ groups: [] }); setKitchenCategory(''); await onCreated() } catch (err) { setError(err instanceof ApiError && err.code === 'invalid_scheduled_meal' ? 'Assign an active price rule to a store in this region before publishing a meal.' : t('Product creation failed.')) } finally { setSaving(false) }
   }
 
   async function toggleAvailability(product: DashboardProduct) {
-    try { await updateDashboardProduct(product.id, { isAvailable: !product.isAvailable }, branchId); await onCreated() } catch { setError(t('Product status update failed.')) }
+    try { await updateDashboardProduct(product.id, { isAvailable: !product.isAvailable }, regionId); await onCreated() } catch { setError(t('Product status update failed.')) }
   }
 
   async function deleteProduct(product: DashboardProduct) {
     if (!window.confirm(t('Delete this product? This cannot be undone.'))) return
     setError(null)
     try {
-      await deleteDashboardProduct(product.id, branchId)
+      await deleteDashboardProduct(product.id, regionId)
       await onCreated()
     } catch {
       setError(t('Product deletion failed.'))
@@ -623,7 +631,7 @@ function Catalog({ products, categories, pricingRules, branchId, canManage, onCr
         weeklyDay: editingKind === 'recurring_meal' ? editingWeeklyDay : undefined,
         weeklyCutoffTime: editingKind === 'recurring_meal' ? editingWeeklyCutoffTime : undefined,
         addonConfig: editingAddonConfig.groups.length ? editingAddonConfig : null,
-      }, branchId)
+      }, regionId)
       cancelEditing()
       await onCreated()
     } catch { setError(t('Product update failed.')) } finally { setSaving(false) }
@@ -643,9 +651,9 @@ function Catalog({ products, categories, pricingRules, branchId, canManage, onCr
 
   return <div className="space-y-6">
     <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">{t('Product catalog')}</h2><p className="mt-1 text-sm text-slate-500">{t("Manage products in the current organization's public stores.")}</p></div>{!canManage && <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-500">{t('Read only')}</span>}</div>
+      <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">{t('Product catalog')} · {regionName}</h2><p className="mt-1 text-sm text-slate-500">{t('Region menu')}</p></div>{!canManage && <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-500">{t('Read only')}</span>}</div>
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
-      {canManage && <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="flex gap-1 rounded-md bg-slate-200/70 p-1"><button type="button" onClick={() => setKind('add_on')} className={`rounded px-3 py-1.5 text-sm ${kind === 'add_on' ? 'bg-white shadow-sm' : 'text-slate-600'}`}>Add-on</button><button type="button" onClick={() => setKind('scheduled_meal')} className={`rounded px-3 py-1.5 text-sm ${kind === 'scheduled_meal' ? 'bg-white shadow-sm' : 'text-slate-600'}`}>One-time meal</button><button type="button" onClick={() => setKind('recurring_meal')} className={`rounded px-3 py-1.5 text-sm ${kind === 'recurring_meal' ? 'bg-white shadow-sm' : 'text-slate-600'}`}>Weekly meal</button></div>{kind !== 'add_on' && <div className="mt-3 grid gap-3 md:grid-cols-3">{kind === 'recurring_meal' ? <><label className="text-sm font-medium">Repeat every week<select value={weeklyDay} onChange={(event) => setWeeklyDay(Number(event.target.value))} className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5"><option value={1}>Monday</option><option value={2}>Tuesday</option><option value={3}>Wednesday</option><option value={4}>Thursday</option><option value={5}>Friday</option></select></label><label className="text-sm font-medium">Meal period<select value={servicePeriod} onChange={(event) => { const next = event.target.value as 'lunch' | 'dinner'; setServicePeriod(next); setWeeklyCutoffTime(next === 'lunch' ? '09:00' : '13:00') }} className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5"><option value="lunch">Lunch</option><option value="dinner">Dinner</option></select></label><label className="text-sm font-medium">Order cutoff, Malaysia time<input value={weeklyCutoffTime} onChange={(event) => setWeeklyCutoffTime(event.target.value)} type="time" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label></> : <><label className="text-sm font-medium">Service date<input value={serviceDate} onChange={(event) => setServiceDate(event.target.value)} type="date" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label><label className="text-sm font-medium">Meal period<select value={servicePeriod} onChange={(event) => { const next = event.target.value as 'lunch' | 'dinner'; setServicePeriod(next); setCutoffMalaysiaTime(next === 'lunch' ? '09:00' : '13:00') }} className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5"><option value="lunch">Lunch</option><option value="dinner">Dinner</option></select></label><label className="text-sm font-medium">Cutoff, Malaysia time<input value={cutoffMalaysiaTime} onChange={(event) => setCutoffMalaysiaTime(event.target.value)} type="time" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label></>}{pricingRules.filter((rule) => rule.isActive).length === 0 && <p className="col-span-full text-sm text-amber-800">Assign a price rule to this location before publishing a meal.</p>}</div>}</div>}
+      {canManage && <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="flex gap-1 rounded-md bg-slate-200/70 p-1"><button type="button" onClick={() => setKind('add_on')} className={`rounded px-3 py-1.5 text-sm ${kind === 'add_on' ? 'bg-white shadow-sm' : 'text-slate-600'}`}>Add-on</button><button type="button" onClick={() => setKind('scheduled_meal')} className={`rounded px-3 py-1.5 text-sm ${kind === 'scheduled_meal' ? 'bg-white shadow-sm' : 'text-slate-600'}`}>One-time meal</button><button type="button" onClick={() => setKind('recurring_meal')} className={`rounded px-3 py-1.5 text-sm ${kind === 'recurring_meal' ? 'bg-white shadow-sm' : 'text-slate-600'}`}>Weekly meal</button></div>{kind !== 'add_on' && <div className="mt-3 grid gap-3 md:grid-cols-3">{kind === 'recurring_meal' ? <><label className="text-sm font-medium">Repeat every week<select value={weeklyDay} onChange={(event) => setWeeklyDay(Number(event.target.value))} className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5"><option value={1}>Monday</option><option value={2}>Tuesday</option><option value={3}>Wednesday</option><option value={4}>Thursday</option><option value={5}>Friday</option></select></label><label className="text-sm font-medium">Meal period<select value={servicePeriod} onChange={(event) => { const next = event.target.value as 'lunch' | 'dinner'; setServicePeriod(next); setWeeklyCutoffTime(next === 'lunch' ? '09:00' : '13:00') }} className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5"><option value="lunch">Lunch</option><option value="dinner">Dinner</option></select></label><label className="text-sm font-medium">Order cutoff, Malaysia time<input value={weeklyCutoffTime} onChange={(event) => setWeeklyCutoffTime(event.target.value)} type="time" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label></> : <><label className="text-sm font-medium">Service date<input value={serviceDate} onChange={(event) => setServiceDate(event.target.value)} type="date" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label><label className="text-sm font-medium">Meal period<select value={servicePeriod} onChange={(event) => { const next = event.target.value as 'lunch' | 'dinner'; setServicePeriod(next); setCutoffMalaysiaTime(next === 'lunch' ? '09:00' : '13:00') }} className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5"><option value="lunch">Lunch</option><option value="dinner">Dinner</option></select></label><label className="text-sm font-medium">Cutoff, Malaysia time<input value={cutoffMalaysiaTime} onChange={(event) => setCutoffMalaysiaTime(event.target.value)} type="time" className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5" /></label></>}{pricingRules.filter((rule) => rule.isActive).length === 0 && <p className="col-span-full text-sm text-amber-800">Assign an active price rule to every store in this region before publishing a meal.</p>}</div>}</div>}
       {canManage && <div className="mt-4 space-y-3 border-t border-slate-100 pt-4"><div className="grid gap-3 md:grid-cols-[1fr_140px_180px_auto]"><input value={productName} onChange={(event) => setProductName(event.target.value)} placeholder={t('Product name')} aria-label={t('Product name')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" /><input value={price} onChange={(event) => setPrice(event.target.value)} placeholder={t('Price RM')} type="number" min="0" step="0.01" aria-label={t('Price RM')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" /><select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} aria-label={t('Product category')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="">{t('Uncategorized')}</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select><button type="button" onClick={() => void addProduct()} disabled={saving || imageLoading} className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{t('Add product')}</button></div><div className="flex flex-wrap items-center gap-3"><label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50"><input type="file" accept="image/*" onChange={(event) => void handleImage(event, 'new')} className="sr-only" />{imageLoading ? t('Image is being optimized...') : imageUrl ? t('Change image') : t('Upload image')}</label>{imageUrl && <><img src={imageUrl} alt={t('Product image')} className="h-12 w-12 rounded-lg object-cover" /><button type="button" onClick={() => setImageUrl(null)} className="text-xs font-medium text-red-600">{t('Remove image')}</button></>}</div><KitchenCategorySelect allowUnclassified={kind === 'add_on'} value={kitchenCategory || (kind === 'add_on' ? '' : 'meal')} onChange={(value) => setKitchenCategory(value as ProductKitchenCategory | '')} />{kind !== 'add_on' && <AddonConfigEditor config={newAddonConfig} onChange={setNewAddonConfig} />}</div>}
     </section>
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">

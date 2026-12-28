@@ -420,25 +420,29 @@ export function retryNotification(orderId: string, branchId?: string | null) {
   })
 }
 
-export function getDashboardProducts(branchId?: string | null) {
-  return request<{ products: DashboardProduct[] }>(`/dashboard/products${branchSuffix(branchId)}`)
+function catalogSuffix(regionId?: string | null, branchId?: string | null) {
+  return regionId ? `?regionId=${encodeURIComponent(regionId)}` : branchSuffix(branchId)
 }
 
-export function getDashboardCategories(branchId?: string | null) {
-  return request<{ categories: DashboardCategory[] }>(`/dashboard/categories${branchSuffix(branchId)}`)
+export function getDashboardProducts(regionId?: string | null, branchId?: string | null) {
+  return request<{ products: DashboardProduct[] }>(`/dashboard/products${catalogSuffix(regionId, branchId)}`)
 }
 
-export function createDashboardCategory(input: { name: string; sortOrder?: number; branchId?: string | null }) {
-  const suffix = branchSuffix(input.branchId)
-  const { branchId: _branchId, ...body } = input
+export function getDashboardCategories(regionId?: string | null, branchId?: string | null) {
+  return request<{ categories: DashboardCategory[] }>(`/dashboard/categories${catalogSuffix(regionId, branchId)}`)
+}
+
+export function createDashboardCategory(input: { name: string; sortOrder?: number; regionId?: string | null; branchId?: string | null }) {
+  const suffix = catalogSuffix(input.regionId, input.branchId)
+  const { branchId: _branchId, regionId: _regionId, ...body } = input
   return request<{ category: DashboardCategory }>(`/dashboard/categories${suffix}`, {
     method: 'POST',
     body: JSON.stringify(body),
   })
 }
 
-export function deleteDashboardCategory(categoryId: string, branchId?: string | null) {
-  return request<{ deleted: true }>(`/dashboard/categories/${categoryId}${branchSuffix(branchId)}`, {
+export function deleteDashboardCategory(categoryId: string, regionId?: string | null, branchId?: string | null) {
+  return request<{ deleted: true }>(`/dashboard/categories/${categoryId}${catalogSuffix(regionId, branchId)}`, {
     method: 'DELETE',
   })
 }
@@ -460,9 +464,10 @@ export function createDashboardProduct(input: {
   rulePrices?: { pricingRuleId: string; priceSen: number }[]
   addonConfig?: DashboardAddonConfig | null
   branchId?: string | null
+  regionId?: string | null
 }) {
-  const suffix = branchSuffix(input.branchId)
-  const { branchId: _branchId, ...body } = input
+  const suffix = catalogSuffix(input.regionId, input.branchId)
+  const { branchId: _branchId, regionId: _regionId, ...body } = input
   return request<{ product: DashboardProduct }>(`/dashboard/products${suffix}`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -485,15 +490,15 @@ export function updateDashboardProduct(productId: string, input: Partial<{
   weeklyCutoffTime: string
   rulePrices: { pricingRuleId: string; priceSen: number }[]
   addonConfig: DashboardAddonConfig | null
-}>, branchId?: string | null) {
-  return request<{ productId: string }>(`/dashboard/products/${productId}${branchSuffix(branchId)}`, {
+}>, regionId?: string | null, branchId?: string | null) {
+  return request<{ productId: string }>(`/dashboard/products/${productId}${catalogSuffix(regionId, branchId)}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
   })
 }
 
-export function deleteDashboardProduct(productId: string, branchId?: string | null) {
-  return request<{ deleted: true }>(`/dashboard/products/${productId}${branchSuffix(branchId)}`, {
+export function deleteDashboardProduct(productId: string, regionId?: string | null, branchId?: string | null) {
+  return request<{ deleted: true }>(`/dashboard/products/${productId}${catalogSuffix(regionId, branchId)}`, {
     method: 'DELETE',
   })
 }
