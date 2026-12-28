@@ -66,6 +66,7 @@ export const regions = sqliteTable('regions', {
   tenantId: text('tenant_id').notNull().references(() => tenants.id),
   name: text('name').notNull(),
   slug: text('slug').notNull(),
+  paymentQrKey: text('payment_qr_key'),
   isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
 }, (table) => [

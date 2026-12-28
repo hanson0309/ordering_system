@@ -155,6 +155,7 @@ export interface DashboardRegion {
   name: string
   slug: string
   isDefault: boolean
+  hasPaymentQr: boolean
 }
 
 export class ApiError extends Error {
@@ -312,6 +313,10 @@ export function renameDashboardRegion(regionId: string, name: string) {
   return request<{ regionId: string; name: string }>(`/dashboard/regions/${encodeURIComponent(regionId)}`, { method: 'PATCH', body: JSON.stringify({ name }) })
 }
 
+export function deleteDashboardRegion(regionId: string) {
+  return request<{ deleted: true; regionId: string }>(`/dashboard/regions/${encodeURIComponent(regionId)}`, { method: 'DELETE' })
+}
+
 export function getDashboardBranches(regionId?: string | null) {
   return request<{ branches: DashboardBranch[] }>(`/dashboard/branches${regionId ? `?regionId=${encodeURIComponent(regionId)}` : ''}`)
 }
@@ -354,17 +359,17 @@ export function makeDashboardBranchDefault(branchId: string) {
   return request<{ branchId: string; isDefault: boolean }>(`/dashboard/branches/${branchId}/default`, { method: 'POST' })
 }
 
-export async function uploadDashboardPaymentQr(branchId: string, file: File) {
+export async function uploadDashboardPaymentQr(regionId: string, file: File) {
   const form = new FormData()
   form.append('file', file)
-  const res = await fetch(`/api/dashboard/branches/${branchId}/payment-qr`, { method: 'POST', credentials: 'include', body: form })
+  const res = await fetch(`/api/dashboard/regions/${encodeURIComponent(regionId)}/payment-qr`, { method: 'POST', credentials: 'include', body: form })
   const body = await res.json().catch(() => null)
   if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | null)?.error ?? 'unknown_error')
-  return body as { branchId: string; paymentQrUrl: string }
+  return body as { regionId: string; paymentQrUrl: string }
 }
 
-export function deleteDashboardPaymentQr(branchId: string) {
-  return request<{ branchId: string; paymentQrUrl: null }>(`/dashboard/branches/${branchId}/payment-qr`, { method: 'DELETE' })
+export function deleteDashboardPaymentQr(regionId: string) {
+  return request<{ regionId: string; paymentQrUrl: null }>(`/dashboard/regions/${encodeURIComponent(regionId)}/payment-qr`, { method: 'DELETE' })
 }
 
 export function getDashboardSummary(branchId?: string | null, period: DashboardAnalyticsPeriod = 'month', regionId?: string | null) {

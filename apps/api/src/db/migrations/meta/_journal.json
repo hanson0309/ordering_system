@@ -169,6 +169,13 @@
       "when": 1798502400002,
       "tag": "0025_deduplicate_region_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798502400003,
+      "tag": "0026_region_payment_qr",
+      "breakpoints": true
     }
   ]
 }

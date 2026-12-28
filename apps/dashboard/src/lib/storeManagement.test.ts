@@ -4,8 +4,8 @@ import { buildStoreCreationInput, groupStoresByRegion, groupStoresForActiveRegio
 describe('groupStoresByRegion', () => {
   it('keeps stores under their own region and marks only the selected region active', () => {
     const regions = [
-      { id: 'region-a', tenantId: 'tenant', name: '区域 A', slug: 'a', isDefault: true },
-      { id: 'region-b', tenantId: 'tenant', name: '区域 B', slug: 'b', isDefault: false },
+      { id: 'region-a', tenantId: 'tenant', name: '区域 A', slug: 'a', isDefault: true, hasPaymentQr: false },
+      { id: 'region-b', tenantId: 'tenant', name: '区域 B', slug: 'b', isDefault: false, hasPaymentQr: false },
     ]
     const branches = [
       { id: 'store-a', regionId: 'region-a', name: '店铺 A', slug: 'store-a', address: null, isDefault: true, hasPaymentQr: false },
@@ -22,8 +22,8 @@ describe('groupStoresByRegion', () => {
 describe('groupStoresForActiveRegion', () => {
   it('returns only stores from the selected region', () => {
     const regions = [
-      { id: 'region-a', tenantId: 'tenant', name: 'Region A', slug: 'a', isDefault: true },
-      { id: 'region-b', tenantId: 'tenant', name: 'Region B', slug: 'b', isDefault: false },
+      { id: 'region-a', tenantId: 'tenant', name: 'Region A', slug: 'a', isDefault: true, hasPaymentQr: false },
+      { id: 'region-b', tenantId: 'tenant', name: 'Region B', slug: 'b', isDefault: false, hasPaymentQr: false },
     ]
     const branches = [
       { id: 'store-a', regionId: 'region-a', name: 'Store A', slug: 'store-a', address: null, isDefault: true, hasPaymentQr: false },

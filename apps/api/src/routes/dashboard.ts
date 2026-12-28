@@ -11,6 +11,7 @@ import {
   accountKitchenSchedules,
   accountKitchenDeliveries,
   auditLogs,
+  branchAliases,
   branches,
   categories,
   customers,
@@ -217,11 +218,11 @@ const nameUpdateSchema = z.object({ name: z.string().trim().min(1).max(120) })
 dashboardRoutes.get('/regions', async (c) => {
   const tenantId = c.get('tenant').tenantId
   const rows = await createDb(c.env)
-    .select({ id: regions.id, tenantId: regions.tenantId, name: regions.name, slug: regions.slug, isDefault: regions.isDefault })
+    .select({ id: regions.id, tenantId: regions.tenantId, name: regions.name, slug: regions.slug, isDefault: regions.isDefault, paymentQrKey: regions.paymentQrKey })
     .from(regions)
     .where(eq(regions.tenantId, tenantId))
     .orderBy(desc(regions.isDefault), asc(regions.name))
-  return c.json({ regions: rows })
+  return c.json({ regions: rows.map(({ paymentQrKey, ...region }) => ({ ...region, hasPaymentQr: Boolean(paymentQrKey) })) })
 })
 
 dashboardRoutes.post('/regions', requireRole('admin'), async (c) => {
@@ -246,6 +247,83 @@ dashboardRoutes.patch('/regions/:regionId', requireRole('admin'), async (c) => {
     .where(and(eq(regions.id, regionId), eq(regions.tenantId, tenantId)))
   if (result.meta?.changes !== 1) return c.json({ error: 'not_found' }, 404)
   return c.json({ regionId, name: parsed.data.name })
+})
+
+dashboardRoutes.delete('/regions/:regionId', requireRole('admin'), async (c) => {
+  const tenantId = c.get('tenant').tenantId
+  const regionId = c.req.param('regionId')
+  const db = createDb(c.env)
+  const [region] = await db.select({ paymentQrKey: regions.paymentQrKey }).from(regions)
+    .where(and(eq(regions.id, regionId), eq(regions.tenantId, tenantId))).limit(1)
+  if (!region) return c.json({ error: 'not_found' }, 404)
+  const [branch, product, category, alias] = await Promise.all([
+    db.select({ id: branches.id }).from(branches).where(and(eq(branches.tenantId, tenantId), eq(branches.regionId, regionId))).limit(1),
+    db.select({ id: products.id }).from(products).where(and(eq(products.tenantId, tenantId), eq(products.regionId, regionId))).limit(1),
+    db.select({ id: categories.id }).from(categories).where(and(eq(categories.tenantId, tenantId), eq(categories.regionId, regionId))).limit(1),
+    db.select({ slug: branchAliases.slug }).from(branchAliases).where(eq(branchAliases.regionId, regionId)).limit(1),
+  ])
+  if (branch.length || product.length || category.length || alias.length) return c.json({ error: 'region_in_use' }, 409)
+  const result = await db.delete(regions).where(and(eq(regions.id, regionId), eq(regions.tenantId, tenantId)))
+  if (result.meta?.changes !== 1) return c.json({ error: 'not_found' }, 404)
+  if (region.paymentQrKey) await c.env.DOCS_BUCKET.delete(region.paymentQrKey)
+  return c.json({ deleted: true, regionId })
+})
+
+dashboardRoutes.post('/regions/:regionId/payment-qr', requireRole('admin'), async (c) => {
+  const tenantId = c.get('tenant').tenantId
+  const regionId = c.req.param('regionId')
+  const db = createDb(c.env)
+  const [region] = await db.select({ paymentQrKey: regions.paymentQrKey }).from(regions)
+    .where(and(eq(regions.id, regionId), eq(regions.tenantId, tenantId))).limit(1)
+  if (!region) return c.json({ error: 'not_found' }, 404)
+  const body = await c.req.parseBody()
+  const file = body.file
+  if (!isUploadFile(file)) return c.json({ error: 'invalid_file' }, 400)
+  const validated = await validateUpload(file, 'qr')
+  const uploadError = uploadErrorResponse(validated)
+  if (uploadError) return c.json({ error: uploadError.error }, uploadError.status as 400 | 413)
+  if (!validated || validated === 'too_large') return c.json({ error: 'invalid_file' }, 400)
+  const key = `private/${tenantId}/regions/${regionId}/payment-qr-${newId('qr')}.${validated.extension}`
+  await c.env.DOCS_BUCKET.put(key, validated.bytes, { httpMetadata: { contentType: validated.contentType } })
+  try {
+    await db.update(regions).set({ paymentQrKey: key })
+      .where(and(eq(regions.id, regionId), eq(regions.tenantId, tenantId)))
+  } catch (error) {
+    await c.env.DOCS_BUCKET.delete(key)
+    throw error
+  }
+  if (region.paymentQrKey && region.paymentQrKey !== key) {
+    const [legacy] = await db.select({ id: branches.id }).from(branches)
+      .where(and(eq(branches.tenantId, tenantId), eq(branches.paymentQrKey, region.paymentQrKey))).limit(1)
+    if (!legacy) await c.env.DOCS_BUCKET.delete(region.paymentQrKey)
+  }
+  return c.json({ regionId, paymentQrUrl: `/api/dashboard/regions/${regionId}/payment-qr` })
+})
+
+dashboardRoutes.delete('/regions/:regionId/payment-qr', requireRole('admin'), async (c) => {
+  const tenantId = c.get('tenant').tenantId
+  const regionId = c.req.param('regionId')
+  const db = createDb(c.env)
+  const [region] = await db.select({ paymentQrKey: regions.paymentQrKey }).from(regions)
+    .where(and(eq(regions.id, regionId), eq(regions.tenantId, tenantId))).limit(1)
+  if (!region) return c.json({ error: 'not_found' }, 404)
+  await db.update(regions).set({ paymentQrKey: null }).where(and(eq(regions.id, regionId), eq(regions.tenantId, tenantId)))
+  if (region.paymentQrKey) {
+    const [legacy] = await db.select({ id: branches.id }).from(branches)
+      .where(and(eq(branches.tenantId, tenantId), eq(branches.paymentQrKey, region.paymentQrKey))).limit(1)
+    if (!legacy) await c.env.DOCS_BUCKET.delete(region.paymentQrKey)
+  }
+  return c.json({ regionId, paymentQrUrl: null })
+})
+
+dashboardRoutes.get('/regions/:regionId/payment-qr', async (c) => {
+  const tenantId = c.get('tenant').tenantId
+  const [region] = await createDb(c.env).select({ paymentQrKey: regions.paymentQrKey }).from(regions)
+    .where(and(eq(regions.id, c.req.param('regionId')), eq(regions.tenantId, tenantId))).limit(1)
+  if (!region?.paymentQrKey) return c.json({ error: 'not_found' }, 404)
+  const object = await c.env.DOCS_BUCKET.get(region.paymentQrKey)
+  if (!object) return c.json({ error: 'not_found' }, 404)
+  return new Response(object.body, { headers: { 'content-type': object.httpMetadata?.contentType ?? 'image/png', 'cache-control': 'private, no-store' } })
 })
 
 dashboardRoutes.get('/branches', async (c) => {
@@ -428,7 +506,11 @@ dashboardRoutes.delete('/branches/:branchId', requireRole('admin'), async (c) =>
   statements.push(db.delete(branches).where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId))))
   await db.batch(statements as [any, ...any[]])
 
-  if (branch.paymentQrKey) await c.env.DOCS_BUCKET.delete(branch.paymentQrKey)
+  if (branch.paymentQrKey) {
+    const [region] = await db.select({ paymentQrKey: regions.paymentQrKey }).from(regions)
+      .where(and(eq(regions.id, branch.regionId), eq(regions.tenantId, tenantId))).limit(1)
+    if (branch.paymentQrKey !== region?.paymentQrKey) await c.env.DOCS_BUCKET.delete(branch.paymentQrKey)
+  }
   await Promise.all(imageKeys.map((image) => c.env.DOCS_BUCKET.delete(image.r2Key)))
   if (branch.isDefault) {
     const [replacement] = await db.select({ id: branches.id })
@@ -452,47 +534,6 @@ dashboardRoutes.post('/branches/:branchId/default', requireRole('admin'), async 
     db.update(branches).set({ isDefault: true }).where(eq(branches.id, branchId)),
   ])
   return c.json({ branchId, isDefault: true })
-})
-
-dashboardRoutes.post('/branches/:branchId/payment-qr', requireRole('admin'), async (c) => {
-  const tenantId = c.get('tenant').tenantId
-  const branchId = c.req.param('branchId')
-  const db = createDb(c.env)
-  const [branch] = await db.select({ id: branches.id, paymentQrKey: branches.paymentQrKey }).from(branches).where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId))).limit(1)
-  if (!branch) return c.json({ error: 'not_found' }, 404)
-  const body = await c.req.parseBody()
-  const file = body.file
-  if (!isUploadFile(file)) return c.json({ error: 'invalid_file' }, 400)
-  const validated = await validateUpload(file, 'qr')
-  const uploadError = uploadErrorResponse(validated)
-  if (uploadError) return c.json({ error: uploadError.error }, uploadError.status as 400 | 413)
-  if (!validated || validated === 'too_large') return c.json({ error: 'invalid_file' }, 400)
-  const key = `private/${tenantId}/branches/${branchId}/payment-qr-${newId('qr')}.${validated.extension}`
-  await c.env.DOCS_BUCKET.put(key, validated.bytes, { httpMetadata: { contentType: validated.contentType } })
-  if (branch.paymentQrKey && branch.paymentQrKey !== key) await c.env.DOCS_BUCKET.delete(branch.paymentQrKey)
-  await db.update(branches).set({ paymentQrKey: key }).where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId)))
-  return c.json({ branchId, paymentQrUrl: `/api/dashboard/branches/${branchId}/payment-qr` })
-})
-
-dashboardRoutes.delete('/branches/:branchId/payment-qr', requireRole('admin'), async (c) => {
-  const tenantId = c.get('tenant').tenantId
-  const branchId = c.req.param('branchId')
-  const db = createDb(c.env)
-  const [branch] = await db.select({ id: branches.id, paymentQrKey: branches.paymentQrKey }).from(branches).where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId))).limit(1)
-  if (!branch) return c.json({ error: 'not_found' }, 404)
-  if (branch.paymentQrKey) await c.env.DOCS_BUCKET.delete(branch.paymentQrKey)
-  await db.update(branches).set({ paymentQrKey: null }).where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId)))
-  return c.json({ branchId, paymentQrUrl: null })
-})
-
-dashboardRoutes.get('/branches/:branchId/payment-qr', async (c) => {
-  const tenantId = c.get('tenant').tenantId
-  const branchId = c.req.param('branchId')
-  const [branch] = await createDb(c.env).select({ paymentQrKey: branches.paymentQrKey }).from(branches).where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId))).limit(1)
-  if (!branch?.paymentQrKey) return c.json({ error: 'not_found' }, 404)
-  const object = await c.env.DOCS_BUCKET.get(branch.paymentQrKey)
-  if (!object) return c.json({ error: 'not_found' }, 404)
-  return new Response(object.body, { headers: { 'content-type': object.httpMetadata?.contentType ?? 'image/png', 'cache-control': 'private, no-store' } })
 })
 
 function parsePagination(c: DashboardContext) {

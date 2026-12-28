@@ -673,6 +673,30 @@ describe('tenant dashboard', () => {
     expect(wrongTenantRegion.status).toBe(404)
   })
 
+  it('deletes only empty owned regions while preserving stores and catalog data', async () => {
+    const tenant = await createTenant('Delete Region Store', 'delete-region-store')
+    const otherTenant = await createTenant('Other Delete Region', 'other-delete-region')
+    const user = await createUser('delete-region-admin@example.com')
+    await addMembership(user, tenant, 'admin')
+    const cookie = await loginAndGetCookie('delete-region-admin@example.com')
+    const emptyId = await createRegion(tenant, 'Unused', 'unused')
+    const catalogId = await createRegion(tenant, 'Catalog', 'catalog')
+    const [catalog] = await db().insert(products).values({ id: newId('prod'), tenantId: tenant, regionId: catalogId, name: 'Meal', priceSen: 850 }).returning()
+
+    const withStore = await SELF.fetch(`https://test.local/api/dashboard/regions/region_default_${tenant}`, { method: 'DELETE', headers: { cookie } })
+    expect(withStore.status).toBe(409)
+    await expect(withStore.json()).resolves.toEqual({ error: 'region_in_use' })
+    const withCatalog = await SELF.fetch(`https://test.local/api/dashboard/regions/${catalogId}`, { method: 'DELETE', headers: { cookie } })
+    expect(withCatalog.status).toBe(409)
+    expect((await db().select().from(products).where(eq(products.id, catalog.id))).length).toBe(1)
+    const wrongTenant = await SELF.fetch(`https://test.local/api/dashboard/regions/region_default_${otherTenant}`, { method: 'DELETE', headers: { cookie } })
+    expect(wrongTenant.status).toBe(404)
+
+    const deleted = await SELF.fetch(`https://test.local/api/dashboard/regions/${emptyId}`, { method: 'DELETE', headers: { cookie } })
+    expect(deleted.status).toBe(200)
+    expect((await db().select().from(regions).where(eq(regions.id, emptyId))).length).toBe(0)
+  })
+
   it('allows admins to rename their regions and stores without changing their slugs', async () => {
     const tenant = await createTenant('Rename API', 'dashboard-rename-api')
     const otherTenant = await createTenant('Other Rename API', 'dashboard-other-rename-api')

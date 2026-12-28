@@ -5,6 +5,7 @@ import {
   createDashboardCategory,
   createDashboardBranch,
   createDashboardRegion,
+  deleteDashboardRegion,
   renameDashboardRegion,
   renameDashboardBranch,
   createDashboardProduct,
@@ -404,13 +405,29 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
     } finally { setSaving(false) }
   }
 
-  async function uploadQr(branchId: string, file: File | undefined) {
+  async function uploadQr(regionId: string, file: File | undefined) {
     if (!file) return
-    try { await uploadDashboardPaymentQr(branchId, file); await onBranchesChanged() } catch (err) { setError(err instanceof ApiError && err.code === 'file_too_large' ? t('Payment QR is too large.') : t('Payment QR update failed.')) }
+    setSaving(true); setError(null)
+    try { await uploadDashboardPaymentQr(regionId, file); await onBranchesChanged() } catch (err) { setError(err instanceof ApiError && err.code === 'file_too_large' ? t('Payment QR is too large.') : t('Payment QR update failed.')) }
+    finally { setSaving(false) }
   }
 
-  async function removeQr(branchId: string) {
-    try { await deleteDashboardPaymentQr(branchId); await onBranchesChanged() } catch { setError(t('Payment QR update failed.')) }
+  async function removeQr(regionId: string) {
+    if (!window.confirm(t('Remove payment QR from this region?'))) return
+    setSaving(true); setError(null)
+    try { await deleteDashboardPaymentQr(regionId); await onBranchesChanged() } catch { setError(t('Payment QR update failed.')) }
+    finally { setSaving(false) }
+  }
+
+  async function removeRegion(region: DashboardRegion) {
+    if (!window.confirm(t('Delete region "{name}"?', { name: region.name }))) return
+    setSaving(true); setError(null)
+    try {
+      await deleteDashboardRegion(region.id)
+      await onBranchesChanged(null, regions.find((candidate) => candidate.id !== region.id)?.id ?? null)
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === 'region_in_use' ? t('Remove stores and menu items before deleting this region.') : t('Region deletion failed.'))
+    } finally { setSaving(false) }
   }
 
   async function removeBranch(branch: DashboardBranch) {
@@ -469,12 +486,18 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
       {canManage && <form onSubmit={createRegion} className="mt-4 grid gap-3 border-b border-slate-100 pb-5 sm:grid-cols-[1fr_1fr_auto]"><input required value={regionName} onChange={(event) => setRegionName(event.target.value)} placeholder={t('Region name')} className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><input required value={regionSlug} onChange={(event) => setRegionSlug(event.target.value)} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder={t('region-link')} className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><button type="submit" disabled={saving || !regionName.trim() || !regionSlug.trim()} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{t('Add region')}</button></form>}
       <div className="mt-5 space-y-4">
         {regionViews.map(({ region, stores, isActive }) => <section key={region.id} className={`rounded-xl border p-4 ${isActive ? 'border-slate-400 bg-slate-50/60' : 'border-slate-200 bg-white'}`}>
-          <div className="flex flex-wrap items-baseline justify-between gap-2"><div className="flex flex-wrap items-center gap-2">{editingName?.type === 'region' && editingName.id === region.id ? <form onSubmit={(event) => void saveName(event)} className="flex flex-wrap items-center gap-2"><input autoFocus required maxLength={120} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} aria-label={t('Region name')} className="rounded border border-slate-300 px-2 py-1.5 text-sm" /><button type="submit" disabled={saving || !nameDraft.trim()} className="rounded border border-slate-300 px-2 py-1.5 text-xs disabled:opacity-50">{t('Save changes')}</button><button type="button" disabled={saving} onClick={() => setEditingName(null)} className="rounded border border-slate-300 px-2 py-1.5 text-xs">{t('Cancel')}</button></form> : <><h3 className="font-semibold text-slate-950">{region.name}</h3>{canManage && <button type="button" onClick={() => beginNameEdit('region', region.id, region.name)} className="text-xs font-medium text-slate-600 hover:text-slate-950">{t('Edit')}</button>}</>} </div><span className="text-xs text-slate-400">/{region.slug}</span></div>
+          <div className="flex flex-wrap items-baseline justify-between gap-2"><div className="flex flex-wrap items-center gap-2">{editingName?.type === 'region' && editingName.id === region.id ? <form onSubmit={(event) => void saveName(event)} className="flex flex-wrap items-center gap-2"><input autoFocus required maxLength={120} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} aria-label={t('Region name')} className="rounded border border-slate-300 px-2 py-1.5 text-sm" /><button type="submit" disabled={saving || !nameDraft.trim()} className="rounded border border-slate-300 px-2 py-1.5 text-xs disabled:opacity-50">{t('Save changes')}</button><button type="button" disabled={saving} onClick={() => setEditingName(null)} className="rounded border border-slate-300 px-2 py-1.5 text-xs">{t('Cancel')}</button></form> : <><h3 className="font-semibold text-slate-950">{region.name}</h3>{canManage && <button type="button" onClick={() => beginNameEdit('region', region.id, region.name)} className="text-xs font-medium text-slate-600 hover:text-slate-950">{t('Edit')}</button>}</>} </div><div className="flex items-center gap-3"><span className="text-xs text-slate-400">/{region.slug}</span>{canManage && <button type="button" disabled={saving} onClick={() => void removeRegion(region)} className="text-xs text-red-600 hover:text-red-800 disabled:opacity-50">{t('Delete region')}</button>}</div></div>
           <div className="mt-3 flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4">
             <span className="min-w-0 flex-1 break-all text-xs text-slate-600">{buildRegionLink(tenantSlug, region.slug)}</span>
             <a href={buildRegionLink(tenantSlug, region.slug)} target="_blank" rel="noreferrer" className="rounded border border-slate-300 px-3 py-2 text-xs">{t('Open store')}</a>
             <button type="button" onClick={() => void copyRegionLink(region)} className="rounded border border-slate-300 px-3 py-2 text-xs">{copiedRegionId === region.id ? t('Copied') : t('Copy link')}</button>
             <button type="button" onClick={() => openStoreQr(region.name, buildRegionLink(tenantSlug, region.slug))} className="rounded border border-slate-300 px-3 py-2 text-xs">{t('QR code')}</button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 pb-4">
+            <span className="text-xs font-medium text-slate-600">{t('Payment QR code')}</span>
+            {region.hasPaymentQr && <img src={`/api/dashboard/regions/${region.id}/payment-qr`} alt={t('Payment QR code')} className="h-16 w-16 rounded border border-slate-200 object-contain p-1" />}
+            {canManage && <label className={`rounded border border-slate-300 px-3 py-2 text-xs font-medium ${saving ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-slate-50'}`}>{region.hasPaymentQr ? t('Change payment QR') : t('Upload payment QR')}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={saving} className="sr-only" onChange={(event) => { void uploadQr(region.id, event.target.files?.[0]); event.target.value = '' }} /></label>}
+            {canManage && region.hasPaymentQr && <button type="button" disabled={saving} onClick={() => void removeQr(region.id)} className="text-xs text-red-600 disabled:opacity-50">{t('Remove payment QR')}</button>}
           </div>
           <div className="mt-3 space-y-2">
             {stores.length > 0 ? stores.map((branch) => <div key={branch.id} className="rounded-lg border border-slate-200 bg-white p-3">
@@ -482,7 +505,7 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
                 {editingName?.type === 'branch' && editingName.id === branch.id ? <form onSubmit={(event) => void saveName(event)} className="flex flex-wrap items-center gap-2"><input autoFocus required maxLength={120} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} aria-label={t('Store name')} className="min-w-0 rounded border border-slate-300 px-2 py-1.5 text-sm" /><button type="submit" disabled={saving || !nameDraft.trim()} className="rounded border border-slate-300 px-2 py-1.5 text-xs disabled:opacity-50">{t('Save changes')}</button><button type="button" disabled={saving} onClick={() => setEditingName(null)} className="rounded border border-slate-300 px-2 py-1.5 text-xs">{t('Cancel')}</button></form> : <div className="flex items-center gap-2"><p className="font-medium text-slate-900">{branch.name}</p>{canManage && <button type="button" onClick={() => beginNameEdit('branch', branch.id, branch.name)} className="text-xs font-medium text-slate-600 hover:text-slate-950">{t('Edit')}</button>}</div>}
                 {canManage && <button type="button" disabled={saving} onClick={() => void removeBranch(branch)} className="rounded border border-red-200 px-3 py-2 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50">{t('Delete store')}</button>}
               </div>
-              <div className="mt-3 flex flex-wrap items-center gap-3">{branch.hasPaymentQr && <img src={`/api/dashboard/branches/${branch.id}/payment-qr`} alt={t('Payment QR code')} className="h-16 w-16 rounded border border-slate-200 object-contain p-1" />}<label className="cursor-pointer rounded border border-slate-300 px-3 py-2 text-xs font-medium hover:bg-slate-50">{branch.hasPaymentQr ? t('Change payment QR') : t('Upload payment QR')}<input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => void uploadQr(branch.id, event.target.files?.[0])} /></label>{branch.hasPaymentQr && <button type="button" onClick={() => void removeQr(branch.id)} className="text-xs text-red-600">{t('Remove payment QR')}</button>}{canManage && <label className="ml-auto text-xs font-medium text-slate-600">Price rule <select value={branch.pricingRuleId ?? ''} disabled={saving} onChange={(event) => void changeBranchRule(branch.id, event.target.value)} className="ml-2 rounded border border-slate-300 bg-white px-2 py-1.5"><option value="">Not set</option>{pricingRules.filter((rule) => rule.isActive).map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}</select></label>}</div>
+              {canManage && <div className="mt-3 flex justify-end"><label className="text-xs font-medium text-slate-600">Price rule <select value={branch.pricingRuleId ?? ''} disabled={saving} onChange={(event) => void changeBranchRule(branch.id, event.target.value)} className="ml-2 rounded border border-slate-300 bg-white px-2 py-1.5"><option value="">Not set</option>{pricingRules.filter((rule) => rule.isActive).map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}</select></label></div>}
             </div>) : <p className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-sm text-slate-500">{t('No stores in this region yet.')}</p>}
           </div>
           {canManage && <form onSubmit={(event) => void createBranch(event, region.id, stores.length)} className="mt-4 border-t border-slate-200 pt-4"><div className="grid gap-3 sm:grid-cols-2"><input required value={branchDrafts[region.id]?.name ?? ''} onChange={(event) => setBranchDrafts((current) => ({ ...current, [region.id]: { ...current[region.id], name: event.target.value, slug: current[region.id]?.slug ?? '' } }))} placeholder={t('Store name')} className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><input required value={branchDrafts[region.id]?.slug ?? ''} onChange={(event) => setBranchDrafts((current) => ({ ...current, [region.id]: { ...current[region.id], name: current[region.id]?.name ?? '', slug: event.target.value } }))} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder={t('store-link')} className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><select aria-label="Delivery period" value={newDeliveryPeriod} onChange={(event) => setNewDeliveryPeriod(event.target.value as 'lunch' | 'dinner' | '')} className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"><option value="">Any meal period</option><option value="lunch">Morning / lunch</option><option value="dinner">Afternoon / dinner</option></select></div><button type="submit" disabled={saving || !branchDrafts[region.id]?.name.trim() || !branchDrafts[region.id]?.slug.trim()} className="mt-3 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{t('Add store')}</button></form>}

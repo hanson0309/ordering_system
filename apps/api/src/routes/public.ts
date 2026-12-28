@@ -39,13 +39,12 @@ publicRoutes.get('/', async (c) => {
     .from(tenantSettings)
     .where(eq(tenantSettings.tenantId, tenant.id))
     .limit(1)
-  const [qrBranch] = branch ? await db.select({ paymentQrKey: branches.paymentQrKey }).from(branches).where(eq(branches.id, branch.id)).limit(1) : []
+  const [qrRegion] = branch ? await db.select({ paymentQrKey: regions.paymentQrKey }).from(regions)
+    .where(and(eq(regions.id, branch.regionId), eq(regions.tenantId, tenant.id))).limit(1) : []
   const [branchPricingRule] = branch ? await db.select({ name: pricingRules.name, deliveryFeeSen: pricingRules.deliveryFeeSen }).from(branches)
     .innerJoin(pricingRules, and(eq(pricingRules.id, branches.pricingRuleId), eq(pricingRules.tenantId, tenant.id), eq(pricingRules.isActive, true)))
     .where(and(eq(branches.id, branch.id), eq(branches.tenantId, tenant.id))).limit(1) : []
-  const [defaultBranch] = !qrBranch?.paymentQrKey && branch ? await db.select({ id: branches.id, paymentQrKey: branches.paymentQrKey }).from(branches).where(and(eq(branches.regionId, branch.regionId), eq(branches.isDefault, true))).limit(1) : []
-  const paymentQrBranchId = qrBranch?.paymentQrKey ? branch?.id : defaultBranch?.paymentQrKey ? defaultBranch.id : null
-  const paymentQrKey = qrBranch?.paymentQrKey ?? defaultBranch?.paymentQrKey ?? null
+  const paymentQrKey = qrRegion?.paymentQrKey ?? null
 
   return c.json({
     name: branch?.name ?? tenant.name,
@@ -54,7 +53,7 @@ publicRoutes.get('/', async (c) => {
     pricingRuleName: branchPricingRule?.name ?? null,
     deliveryFeeSen: branchPricingRule?.deliveryFeeSen ?? 0,
     businessInfo: settings?.businessInfo ?? null,
-    paymentQrUrl: paymentQrBranchId && branch && paymentQrKey
+    paymentQrUrl: branch && paymentQrKey
       ? `/api/public/${tenant.slug}/${branch.regionSlug}/${branch.slug}/payment-qr?v=${encodeURIComponent(paymentQrKey)}`
       : null,
   })
@@ -64,9 +63,9 @@ publicRoutes.get('/payment-qr', async (c) => {
   const tenant = c.get('publicTenant')
   const branch = c.get('publicBranch')
   const db = createDb(c.env)
-  const [selected] = branch ? await db.select({ id: branches.id, paymentQrKey: branches.paymentQrKey }).from(branches).where(and(eq(branches.id, branch.id), eq(branches.tenantId, tenant.id))).limit(1) : []
-  const [fallback] = !selected?.paymentQrKey && branch ? await db.select({ id: branches.id, paymentQrKey: branches.paymentQrKey }).from(branches).where(and(eq(branches.regionId, branch.regionId), eq(branches.isDefault, true))).limit(1) : []
-  const key = selected?.paymentQrKey ?? fallback?.paymentQrKey
+  const [region] = branch ? await db.select({ paymentQrKey: regions.paymentQrKey }).from(regions)
+    .where(and(eq(regions.id, branch.regionId), eq(regions.tenantId, tenant.id))).limit(1) : []
+  const key = region?.paymentQrKey
   if (!key) return c.json({ error: 'not_found' }, 404)
   const object = await c.env.DOCS_BUCKET.get(key)
   if (!object) return c.json({ error: 'not_found' }, 404)

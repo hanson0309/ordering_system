@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { auditLogs, branches, orders, tenantSettings } from '../src/db/schema'
+import { auditLogs, branches, orders, regions, tenantSettings } from '../src/db/schema'
 import { isUploadFile } from '../src/services/uploads'
 import { cleanupReceipts, isReceiptCleanupDue } from '../src/services/receipt-retention'
 import type { Env } from '../src/types'
@@ -32,39 +32,51 @@ describe('payment QR and receipt uploads', () => {
     expect(order.paymentReceiptDeletedAt).toBeNull()
   })
 
-  it('stores a branch QR code and serves it through the matching public location', async () => {
+  it('shares one region payment QR across stores and ignores old branch-specific codes', async () => {
     const tenant = await createTenant('QR Store', 'payment-qr-store')
-    const [branch] = await db().insert(branches).values({ id: 'branch-payment-qr', tenantId: tenant, regionId: `region_default_${tenant}`, name: 'Main', slug: 'main', isDefault: true }).returning()
+    const regionId = `region_default_${tenant}`
+    const [branch] = await db().insert(branches).values({ id: 'branch-payment-qr', tenantId: tenant, regionId, name: 'Main', slug: 'main', isDefault: true, paymentQrKey: 'private/old-store-qr.png' }).returning()
+    await env.DOCS_BUCKET.put('private/old-store-qr.png', new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: 'image/png' } })
+    const [second] = await db().insert(branches).values({ id: 'branch-payment-qr-second', tenantId: tenant, regionId, name: 'Second', slug: 'second' }).returning()
     const user = await createUser('payment-qr-admin@example.com')
     await addMembership(user, tenant, 'admin')
     const cookie = await loginAndGetCookie('payment-qr-admin@example.com')
     const form = new FormData()
     form.append('file', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }), 'qr.png')
 
-    const upload = await SELF.fetch(`https://test.local/api/dashboard/branches/${branch.id}/payment-qr`, { method: 'POST', headers: { cookie }, body: form })
+    const upload = await SELF.fetch(`https://test.local/api/dashboard/regions/${regionId}/payment-qr`, { method: 'POST', headers: { cookie }, body: form })
     expect(upload.status).toBe(200)
-    const [saved] = await db().select().from(branches).where(eq(branches.id, branch.id)).limit(1)
-    expect(saved.paymentQrKey).toContain(`branches/${branch.id}/payment-qr`)
+    const [saved] = await db().select().from(regions).where(eq(regions.id, regionId)).limit(1)
+    expect(saved.paymentQrKey).toContain(`regions/${regionId}/payment-qr`)
 
-    const publicInfo = await SELF.fetch('https://test.local/api/public/payment-qr-store/main/main')
-    expect(publicInfo.status).toBe(200)
-    const body = await publicInfo.json<{ paymentQrUrl: string | null }>()
-    expect(body.paymentQrUrl).toMatch(/^\/api\/public\/payment-qr-store\/main\/main\/payment-qr\?v=/)
-    const image = await SELF.fetch(`https://test.local${body.paymentQrUrl}`)
-    expect(image.status).toBe(200)
-    expect(image.headers.get('content-type')).toBe('image/png')
-    expect(new Uint8Array(await image.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71]))
+    for (const store of [branch, second]) {
+      const publicInfo = await SELF.fetch(`https://test.local/api/public/payment-qr-store/main/${store.slug}`)
+      expect(publicInfo.status).toBe(200)
+      const body = await publicInfo.json<{ paymentQrUrl: string | null }>()
+      expect(body.paymentQrUrl).toMatch(new RegExp(`^/api/public/payment-qr-store/main/${store.slug}/payment-qr\\?v=`))
+      const image = await SELF.fetch(`https://test.local${body.paymentQrUrl}`)
+      expect(image.status).toBe(200)
+      expect(image.headers.get('content-type')).toBe('image/png')
+      expect(new Uint8Array(await image.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71]))
+    }
 
     const replacement = new FormData()
     replacement.append('file', new Blob([new Uint8Array([137, 80, 78, 71, 1])], { type: 'image/png' }), 'qr.png')
-    const replaceUpload = await SELF.fetch(`https://test.local/api/dashboard/branches/${branch.id}/payment-qr`, { method: 'POST', headers: { cookie }, body: replacement })
+    const replaceUpload = await SELF.fetch(`https://test.local/api/dashboard/regions/${regionId}/payment-qr`, { method: 'POST', headers: { cookie }, body: replacement })
     expect(replaceUpload.status).toBe(200)
 
     const replacementInfo = await SELF.fetch('https://test.local/api/public/payment-qr-store/main/main')
     const replacementBody = await replacementInfo.json<{ paymentQrUrl: string | null }>()
-    expect(replacementBody.paymentQrUrl).not.toBe(body.paymentQrUrl)
+    expect(replacementBody.paymentQrUrl).toContain('/payment-qr?v=')
     const replacementImage = await SELF.fetch(`https://test.local${replacementBody.paymentQrUrl}`)
     expect(new Uint8Array(await replacementImage.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71, 1]))
+
+    const removed = await SELF.fetch(`https://test.local/api/dashboard/regions/${regionId}/payment-qr`, { method: 'DELETE', headers: { cookie } })
+    expect(removed.status).toBe(200)
+    for (const store of [branch, second]) {
+      const response = await SELF.fetch(`https://test.local/api/public/payment-qr-store/main/${store.slug}`)
+      expect((await response.json<{ paymentQrUrl: string | null }>()).paymentQrUrl).toBeNull()
+    }
   })
 
   it('accepts a receipt upload, stores metadata, and allows dashboard download without a new notification job', async () => {
