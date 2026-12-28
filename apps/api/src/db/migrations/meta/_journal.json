@@ -162,6 +162,13 @@
       "when": 1798502400001,
       "tag": "0024_finalize_region_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798502400002,
+      "tag": "0025_deduplicate_region_catalog",
+      "breakpoints": true
     }
   ]
 }
