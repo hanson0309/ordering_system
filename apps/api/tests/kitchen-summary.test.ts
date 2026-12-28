@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PDFDocument } from 'pdf-lib'
+import { PDFDocument, PDFPage } from 'pdf-lib'
 import { eq } from 'drizzle-orm'
 import { branches, notificationJobs, orderItems, orders, products } from '../src/db/schema'
 import { getKitchenReport, isKitchenDate, summarizeKitchenLines } from '../src/services/kitchen-summary'
@@ -16,7 +16,7 @@ import { kitchenIssueLabels, kitchenLabels, type KitchenLine, type KitchenReport
 
 const date = '2026-12-03'
 function line(overrides: Partial<KitchenLine> = {}): KitchenLine {
-  return { id: 'i', orderId: 'o', orderNumber: 'ORD', createdAt: `${date}T00:00:00Z`, customerName: 'Customer', customerPhone: '0123456789', regionName: 'Region', branchName: 'Store', productName: 'Meal', quantity: 3, category: 'meal', period: 'lunch', remark: null, addons: [], issues: [], ...overrides }
+  return { id: 'i', orderId: 'o', orderNumber: 'ORD', createdAt: `${date}T00:00:00Z`, customerName: 'Customer', customerPhone: '0123456789', regionName: 'Region', branchName: 'Store', productName: 'Meal', quantity: 3, category: 'meal', period: 'lunch', addons: [], issues: [], ...overrides }
 }
 
 describe('kitchen quantity rules', () => {
@@ -68,6 +68,7 @@ describe('kitchen report and snapshots', () => {
     const saved = await placeOrder(db(), tenant, { idempotencyKey: 'kitchen-snapshot', customer: { name: 'A', phone: '0128888888' }, items: [{ productId: product, quantity: 3, options: { extras: { meat: 2 } } }] }, branch.id, new Date(`${date}T00:00:00Z`))
     await db().update(products).set({ kitchenCategory: 'drink', name: 'Changed' }).where(eq(products.id, product))
     await db().update(branches).set({ deliveryPeriod: 'dinner' }).where(eq(branches.id, branch.id))
+    await db().update(orders).set({ remark: 'Historical kitchen note' }).where(eq(orders.id, saved!.id))
     await db().update(notificationJobs).set({ status: 'sent' }).where(eq(notificationJobs.orderId, saved!.id))
     const report = await getKitchenReport(db(), tenant, { date, period: 'all' })
     expect(report.orderCount).toBe(1)
@@ -75,6 +76,7 @@ describe('kitchen report and snapshots', () => {
     expect(report.rows.find((row) => row.key === 'extra_meat')?.total).toBe(6)
     expect(report.lines[0].addons[0].unitPriceSen).toBe(100)
     expect(report.lines[0].branchId).toBe(branch.id)
+    expect(report.lines[0]).not.toHaveProperty('remark')
     expect(report.issueCount).toBe(0)
     expect((await getKitchenReport(db(), tenant, { date, period: 'all' })).rows).toEqual(report.rows)
     await db().update(orders).set({ status: 'cancelled' }).where(eq(orders.id, saved!.id))
@@ -195,11 +197,23 @@ describe('kitchen report and snapshots', () => {
     } finally { fontSpy.mockRestore(); pdfSpy.mockRestore(); sendSpy.mockRestore() }
   })
 
-  it('prints one compact sheet per period with remarks and review details on the same sheet', async () => {
-    const lines = [line({ remark: 'No onion' }), line({ id: 'pm', orderId: 'pm', period: 'dinner', remark: 'Call on arrival' }), line({ id: 'unknown', orderId: 'unknown', period: null, category: null, issues: ['unknown_period', 'unclassified_product'] })]
+  it('prints one compact sheet per period while omitting historical remarks', async () => {
+    const lines = [
+      { ...line(), remark: 'No onion' },
+      { ...line({ id: 'pm', orderId: 'pm', period: 'dinner' }), remark: 'Call on arrival' },
+      line({ id: 'unknown', orderId: 'unknown', period: null, category: null, issues: ['unknown_period', 'unclassified_product'] }),
+    ]
     const report: KitchenReport = { revision: 'a'.repeat(64), organizationName: 'Kitchen test', regionName: 'Main', branchName: null, filters: { date, period: 'all' }, generatedAt: `${date}T00:00:00Z`, orderCount: 3, issueCount: 1, rows: summarizeKitchenLines(lines), lines }
-    const document = await PDFDocument.load(await renderKitchenPdf(report))
-    expect(document.getPageCount()).toBe(3)
+    const drawSpy = vi.spyOn(PDFPage.prototype, 'drawText')
+    try {
+      const document = await PDFDocument.load(await renderKitchenPdf(report))
+      expect(document.getPageCount()).toBe(3)
+      const drawnText = drawSpy.mock.calls.map(([text]) => text).join(' ')
+      expect(drawnText).not.toContain('No onion')
+      expect(drawnText).not.toContain('Call on arrival')
+    } finally {
+      drawSpy.mockRestore()
+    }
   })
 
   it('uses saved prices for free/paid totals and keeps named stores and orders distinct', () => {
@@ -208,8 +222,8 @@ describe('kitchen report and snapshots', () => {
         { name: 'Rice', groupName: 'Rice', category: 'rice_large', quantity: 3, unitPriceSen: 0 },
         { name: 'Meat', groupName: 'Extras', category: 'extra_meat', quantity: 6, unitPriceSen: 200 },
         { name: 'Legacy', groupName: 'Extras', category: null, quantity: 1 },
-      ], remark: 'Pack separately' }),
-      line({ id: 'drink', branchId: 'a', category: 'drink', productName: 'Cola', quantity: 2, unitPriceSen: 300, remark: 'Pack separately' }),
+      ] }),
+      line({ id: 'drink', branchId: 'a', category: 'drink', productName: 'Cola', quantity: 2, unitPriceSen: 300 }),
       line({ id: 'other-store', orderId: 'other-order', branchId: 'b', addons: [{ name: 'Meat', groupName: 'Extras', category: 'extra_meat', quantity: 1, unitPriceSen: 300 }] }),
     ])
     expect(view.mealCount).toBe(6)
@@ -219,12 +233,22 @@ describe('kitchen report and snapshots', () => {
     expect(view.panels[2]).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Cola', quantity: 2, unitPriceSen: 300 }), expect.objectContaining({ name: 'Legacy', unitPriceSen: null })]))
     expect(view.groups).toHaveLength(2)
     expect(view.groups[0].orders).toHaveLength(1)
-    expect(view.groups[0].orders[0]).toMatchObject({ mealCount: 3, remark: 'Pack separately' })
+    expect(view.groups[0].orders[0]).toMatchObject({ mealCount: 3 })
+    expect(view.groups[0].orders[0]).not.toHaveProperty('remark')
     expect(view.groups[0].orders[0].lines).toHaveLength(2)
   })
 
-  it('renders multipage summaries, long remarks and review details in landscape', async () => {
-    const lines = Array.from({ length: 45 }, (_, index) => line({ id: `item${index}`, orderId: `order${index}`, orderNumber: `ORD-${index}`, period: index % 2 ? 'dinner' : 'lunch', remark: 'Handle separately. '.repeat(55), issues: index === 0 ? ['unclassified_addon'] : [] }))
+  it('renders multipage summaries and review details in landscape', async () => {
+    const lines = Array.from({ length: 45 }, (_, index) => line({
+      id: `item${index}`, orderId: `order${index}`, orderNumber: `ORD-${index}`,
+      period: index % 2 ? 'dinner' : 'lunch',
+      productName: `Meal with individually packed vegetables ${index}`,
+      addons: Array.from({ length: 3 }, (_, addon) => ({
+        name: `Extra vegetable portion ${index}-${addon} packed separately`,
+        groupName: 'Extras', category: 'extra_vegetable' as const, quantity: 1,
+      })),
+      issues: index === 0 ? ['unclassified_addon'] : [],
+    }))
     const report: KitchenReport = { revision: 'a'.repeat(64), organizationName: 'Kitchen test', regionName: 'Main', branchName: null, filters: { date, period: 'all' }, generatedAt: `${date}T00:00:00Z`, orderCount: 45, issueCount: 1, rows: summarizeKitchenLines(lines), lines }
     const document = await PDFDocument.load(await renderKitchenPdf(report))
     expect(document.getPageCount()).toBeGreaterThan(6)

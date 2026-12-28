@@ -146,7 +146,6 @@ publicRoutes.get('/products', async (c) => {
 
 const createOrderSchema = z.object({
   idempotencyKey: z.string().min(1).max(100),
-  remark: z.string().trim().max(500).optional().default(''),
   customer: z.object({
     name: z.string().regex(/^[A-Za-z]{1,3}$/),
     phone: z.string().min(7).max(20),

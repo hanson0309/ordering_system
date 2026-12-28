@@ -104,7 +104,7 @@ describe('public order creation', () => {
     expect(jobs[0].status).toBe('pending')
   })
 
-  it('stores a customer remark with the order', async () => {
+  it('ignores remarks sent by an older client', async () => {
     const tenant = await createTenant('NE', 'order-test-remark')
     const productId = await createProduct(tenant, { priceSen: 1200 })
 
@@ -118,7 +118,7 @@ describe('public order creation', () => {
     expect(res.status).toBe(201)
     const body = await res.json<{ orderId: string }>()
     const [order] = await db().select().from(orders).where(eq(orders.id, body.orderId)).limit(1)
-    expect(order.remark).toBe('Please leave at the front desk')
+    expect(order.remark).toBeNull()
   })
 
   it('validates menu add-ons, adds their prices, and stores a snapshot', async () => {

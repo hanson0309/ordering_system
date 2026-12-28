@@ -77,7 +77,7 @@ export async function renderKitchenPdf(
       const note = text('仅统计未取消订单；大饭、小饭已含在总份数内；加料数量为实际合计。', 'Non-cancelled orders only. Rice sizes are included in packet totals; add-on quantities are actual units.', 'Hanya pesanan yang tidak dibatalkan. Saiz nasi termasuk dalam jumlah pek; kuantiti tambahan ialah unit sebenar.')
       for (const label of wrap(note, width - margin * 2, 7.4)) { draw(label, margin, y, 7.4); y -= 10 }
       if (view.issueCount) {
-        for (const label of wrap(text('注意：有 ' + view.issueCount + ' 条明细需核对，已分类总份数可能不完整。请查看带 * 的订单备注。', 'REVIEW: ' + view.issueCount + ' lines need checking; classified packet totals may be incomplete. See * notes below.', 'SEMAK: ' + view.issueCount + ' baris perlu disemak; jumlah pek mengikut kategori mungkin tidak lengkap. Lihat catatan * di bawah.'), width - margin * 2, 8)) { draw(label, margin, y, 8); y -= 11 }
+        for (const label of wrap(text('注意：有 ' + view.issueCount + ' 条明细需核对，已分类总份数可能不完整。请查看带 * 的待核对明细。', 'REVIEW: ' + view.issueCount + ' lines need checking; classified packet totals may be incomplete. See * review details below.', 'SEMAK: ' + view.issueCount + ' baris perlu disemak; jumlah pek mengikut kategori mungkin tidak lengkap. Lihat butiran semakan * di bawah.'), width - margin * 2, 8)) { draw(label, margin, y, 8); y -= 11 }
       }
       return y - 3
     }
@@ -148,7 +148,6 @@ export async function renderKitchenPdf(
           for (const addon of item.addons) details.push('+ ' + addon.name + ' x ' + addon.quantity)
           if (item.issues.length) details.push('* ' + item.issues.map((issue) => kitchenIssueLabels[issue]?.[language] ?? issue).join('; '))
         }
-        if (order.remark?.trim()) details.push(text('备注: ', 'Note: ', 'Catatan: ') + order.remark)
         return {
           quantity: String(order.mealCount),
           names: wrap(order.customerName + '\n' + order.orderNumber, nameWidth - padding * 2, fontSize),
@@ -170,7 +169,7 @@ export async function renderKitchenPdf(
         box(gridX, cursor, columnWidth - rail, 16, ink)
         draw(text('姓名 Name', 'Name', 'Nama'), gridX + padding, cursor - 11, 7.8, white)
         draw(text('份数', 'Packet', 'Pek'), gridX + nameWidth + 3, cursor - 11, 7.2, white)
-        draw(text('Add-Ons / 加料·备注', 'Add-Ons / Notes', 'Tambahan / Catatan'), gridX + nameWidth + quantityWidth + padding, cursor - 11, 7.8, white)
+        draw(text('Add-Ons / 加料', 'Add-Ons', 'Tambahan'), gridX + nameWidth + quantityWidth + padding, cursor - 11, 7.8, white)
         cursor -= 16
         const bodyTop = cursor
         let rowNumber = 0
@@ -180,7 +179,7 @@ export async function renderKitchenPdf(
           const available = Math.floor((cursor - bottom - padding * 2) / lineHeight)
           if (available < 1) break
           const remaining = length - offset
-          // Keep a short row together; split genuinely long remarks with visible continuation markers.
+          // Keep a short row together; split long order details with visible continuation markers.
           if (offset === 0 && available < remaining && available < 3) break
           const take = Math.min(remaining, available)
           const rowHeight = take * lineHeight + padding * 2

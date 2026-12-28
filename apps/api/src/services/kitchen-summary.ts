@@ -74,7 +74,7 @@ export async function getKitchenReport(db: Db, tenantId: string, filters: Kitche
 
   const rows = await db.select({
     item: orderItems,
-    orderId: orders.id, orderNumber: orders.orderNumber, createdAt: orders.createdAt, remark: orders.remark,
+    orderId: orders.id, orderNumber: orders.orderNumber, createdAt: orders.createdAt,
     customerName: customers.name, customerPhone: customers.phone,
     regionId: regions.id, branchId: branches.id,
     regionName: regions.name, branchName: branches.name, deliveryPeriod: branches.deliveryPeriod,
@@ -122,7 +122,7 @@ export async function getKitchenReport(db: Db, tenantId: string, filters: Kitche
       customerName: row.customerName, customerPhone: row.customerPhone, regionId: row.regionId, branchId: row.branchId,
       regionName: row.regionName, branchName: row.branchName,
       unitPriceSen: knownBasePrice ? basePrice : null,
-      productName: item.productNameSnapshot, quantity: item.quantity, category, period, remark: row.remark, addons, issues,
+      productName: item.productNameSnapshot, quantity: item.quantity, category, period, addons, issues,
     })
   }
   const report = {

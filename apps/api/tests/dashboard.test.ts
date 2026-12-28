@@ -483,7 +483,7 @@ describe('tenant dashboard', () => {
     const otherCustomer = await createCustomer(otherTenant, 'Other Store Customer')
 
     await db().insert(orders).values([
-      { id: newId('order'), tenantId: tenant, branchId: defaultBranch.id, customerId: defaultCustomer, orderNumber: 'ORG-DEFAULT', totalSen: 1000, idempotencyKey: newId('idem') },
+      { id: newId('order'), tenantId: tenant, branchId: defaultBranch.id, customerId: defaultCustomer, orderNumber: 'ORG-DEFAULT', totalSen: 1000, remark: 'Historical private note', idempotencyKey: newId('idem') },
       { id: newId('order'), tenantId: tenant, branchId: secondBranchId, customerId: northCustomer, orderNumber: 'ORG-NORTH', totalSen: 1200, idempotencyKey: newId('idem') },
       { id: newId('order'), tenantId: otherTenant, branchId: otherBranch.id, customerId: otherCustomer, orderNumber: 'OTHER-ORDER', totalSen: 900, idempotencyKey: newId('idem') },
     ])
@@ -501,6 +501,7 @@ describe('tenant dashboard', () => {
       expect.objectContaining({ orderNumber: 'ORG-DEFAULT', regionName: 'Main Region', branchName: 'Default location' }),
       expect.objectContaining({ orderNumber: 'ORG-NORTH', regionName: 'North Region', branchName: 'North Store' }),
     ]))
+    expect(body.orders.every((order) => !Object.hasOwn(order, 'remark'))).toBe(true)
   })
 
   it('lists distinct customer-selected meal dates instead of the order submission time', async () => {
@@ -921,6 +922,8 @@ describe('tenant dashboard', () => {
       items: [{ productId: product, quantity: 2 }],
     })
     const { orderId } = await orderResponse.json<{ orderId: string }>()
+    await db().update(orders).set({ remark: 'Historical note in cached PDF' }).where(eq(orders.id, orderId))
+    await env.DOCS_BUCKET.put(`private/${ne}/orders/${orderId}-v3.pdf`, 'old PDF with remark')
 
     const owner = await createUser('dashboard-pdf-owner@example.com')
     await addMembership(owner, ne, 'staff')
@@ -931,6 +934,7 @@ describe('tenant dashboard', () => {
     expect(pdfResponse.status).toBe(200)
     expect(pdfResponse.headers.get('content-type')).toContain('application/pdf')
     expect(new TextDecoder().decode(pdf.slice(0, 4))).toBe('%PDF')
+    expect(await env.DOCS_BUCKET.get(`private/${ne}/orders/${orderId}-v4.pdf`)).not.toBeNull()
 
     const otherUser = await createUser('dashboard-pdf-other@example.com')
     await addMembership(otherUser, upm, 'owner')

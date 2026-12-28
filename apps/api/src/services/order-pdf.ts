@@ -13,7 +13,6 @@ export interface OrderPdfData {
   createdAt: Date
   customerName: string
   customerPhone: string
-  remark: string | null
   items: Array<{
     productNameSnapshot: string
     unitPriceSenSnapshot: number
@@ -108,14 +107,6 @@ export async function renderOrderPdf(data: OrderPdfData, options: PdfRenderOptio
   draw(pdfText(data.customerPhone), margin, 10, regular, rgb(0.38, 0.42, 0.5))
   y -= 30
 
-  if (data.remark) {
-    addPageIfNeeded(35)
-    draw('Customer remark', margin, 11, bold)
-    y -= 17
-    draw(data.remark, margin, 10, regular, rgb(0.38, 0.42, 0.5))
-    y -= 30
-  }
-
   draw('Items', margin, 11, bold)
   y -= 20
   draw('Product', margin, 9, bold, rgb(0.38, 0.42, 0.5))
@@ -160,7 +151,6 @@ export interface OrderListPdfRow {
   createdAt: Date
   customerName: string
   customerPhone: string
-  remark: string | null
   totalSen: number
   regionName: string | null
   branchName: string | null
@@ -220,15 +210,11 @@ export function groupOrderListRows(rows: OrderListPdfRow[]): RegionOrderListGrou
   }))
 }
 
-export function formatOrderListAddOns(order: Pick<OrderListPdfRow, 'items' | 'remark'>): string {
+export function formatOrderListAddOns(order: Pick<OrderListPdfRow, 'items'>): string {
   const addons = order.items.flatMap((item) => item.optionsSnapshot?.flatMap((group) =>
     group.options.map((option) => `${group.groupName}: ${option.optionName} x${option.quantity * item.quantity}`),
   ) ?? [])
   return addons.join('; ') || '-'
-}
-
-export function orderRemarkSeparatorY(nextHeadingBaseline: number): number {
-  return nextHeadingBaseline + 12
 }
 
 export async function renderOrderListPdf(data: { organizationName: string; businessDate: string; orders: OrderListPdfRow[] }, options: PdfRenderOptions = {}): Promise<Uint8Array> {
@@ -260,39 +246,6 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
   const draw = (page: ReturnType<PDFDocument['addPage']>, text: string, x: number, y: number, size: number, font = regular, color = textColor, maxWidth?: number) => {
     page.drawText(maxWidth === undefined ? safeText(text) : truncate(text, maxWidth, size, font), { x, y, size, font, color })
   }
-  const wrapText = (value: string, maxWidth: number, size: number, font = regular) => {
-    const text = safeText(value)
-    const lines: string[] = []
-    let line = ''
-
-    const appendWord = (word: string) => {
-      const candidate = line ? `${line} ${word}` : word
-      if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
-        line = candidate
-        return
-      }
-
-      if (line) lines.push(line)
-      line = ''
-      for (const character of word) {
-        if (line && font.widthOfTextAtSize(line + character, size) > maxWidth) {
-          lines.push(line)
-          line = character
-        } else {
-          line += character
-        }
-      }
-    }
-
-    for (const paragraph of text.split('\n')) {
-      for (const word of paragraph.trim().split(/\s+/).filter(Boolean)) appendWord(word)
-      lines.push(line)
-      line = ''
-    }
-    if (text.endsWith('\n')) lines.push('')
-    return lines
-  }
-
   const drawPageHeader = (page: ReturnType<PDFDocument['addPage']>, regionName: string, pageNumber: number) => {
     draw(page, data.organizationName, margin, pageHeight - margin - 2, 18, bold, textColor, 360)
     draw(page, `Order dispatch - ${data.businessDate}`, margin, pageHeight - margin - 24, 10, regular, muted, 330)
@@ -402,39 +355,6 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
       }
     }
 
-    const remarks = group.stores.flatMap((store) => store.orders
-      .filter((order) => order.remark?.trim())
-      .map((order) => ({ storeName: store.name, order })))
-    if (remarks.length === 0) continue
-
-    let page: ReturnType<PDFDocument['addPage']> | null = null
-    let cursorY = 0
-    const startRemarkPage = () => {
-      pageNumber += 1
-      page = document.addPage([pageWidth, pageHeight])
-      drawPageHeader(page, group.name, pageNumber)
-      draw(page, 'CUSTOMER REMARK DETAILS', margin, pageHeight - margin - 82, 11, bold, dark)
-      cursorY = pageHeight - margin - 101
-    }
-
-    startRemarkPage()
-    for (const { storeName, order } of remarks) {
-      const heading = `${storeName} | ${order.customerName} | ${order.orderNumber}`
-      const remarkLines = wrapText(order.remark!.trim(), pageWidth - margin * 2 - 8, 9)
-      const blockHeight = 14 + remarkLines.length * 12 + 8
-      if (cursorY - blockHeight < margin) startRemarkPage()
-
-      page!.drawText(safeText(heading), { x: margin, y: cursorY, size: 9, font: bold, color: dark })
-      cursorY -= 14
-      for (const line of remarkLines) {
-        if (cursorY < margin + 12) startRemarkPage()
-        page!.drawText(line, { x: margin + 8, y: cursorY, size: 9, font: regular, color: muted })
-        cursorY -= 12
-      }
-      cursorY -= 8
-      const separatorY = orderRemarkSeparatorY(cursorY)
-      page!.drawLine({ start: { x: margin, y: separatorY }, end: { x: pageWidth - margin, y: separatorY }, thickness: 0.4, color: gridLine })
-    }
   }
 
   return document.save()

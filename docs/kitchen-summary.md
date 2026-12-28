@@ -15,13 +15,13 @@ In the product catalog, assign each product a **Kitchen category** and classify 
 - Ordinary items inherit the branch delivery period or the single unambiguous scheduled period in the order. A mixed-period order without a fixed branch period leaves ordinary items unassigned.
 - Legacy scheduled meals use their stored service date and period. Legacy ordinary items use the Malaysia-local creation date; branch-period fallback is flagged for review. No destructive backfill and no catalog-name heuristics.
 - Unknown periods appear in the all-day report's explicit unassigned section. They are excluded from separate lunch and dinner reports so one order cannot appear in both. Review the all-day report for historical orders with missing periods. Unclassified products do not increase the known meal count, so the report warns that it may be incomplete.
-- Summaries, remarks and review details use the same snapshot data as PDF generation.
+- Summaries and review details use the same snapshot data as PDF generation. Historical customer remarks are kept in stored orders but omitted from the dashboard and PDFs.
 
 ## PDF layout
 
-The PDF follows a compact monochrome kitchen sheet: a weekday/period banner, generated time and **total meal packets** at the top; a category-count strip; three side-by-side tables for free add-ons, paid add-ons, and drinks/side boxes/other items; then three columns of store tables with **Name / Packet / Add-Ons and remarks**. Remarks and review warnings stay beside the relevant customer rather than on separate pages. Morning and afternoon start on separate pages; an unassigned period gets its own clearly marked sheet.
+The PDF follows a compact monochrome kitchen sheet: a weekday/period banner, generated time and **total meal packets** at the top; a category-count strip; three side-by-side tables for free add-ons, paid add-ons, and drinks/side boxes/other items; then three columns of store tables with **Name / Packet / Add-Ons**. Review warnings stay beside the relevant customer. Morning and afternoon start on separate pages; an unassigned period gets its own clearly marked sheet.
 
-Free/paid grouping uses the saved per-option price, never today's catalog price. Equal names with different prices remain separate. Unknown prices are explicitly labelled in the third table. Independent product prices exclude separately listed add-ons. The total counts meal portions, not order records or add-on units. Continuation pages repeat the period totals with a warning not to add them again. Long option lists, names and remarks wrap and continue without truncation; store headers and customer identity repeat on continuations.
+Free/paid grouping uses the saved per-option price, never today's catalog price. Equal names with different prices remain separate. Unknown prices are explicitly labelled in the third table. Independent product prices exclude separately listed add-ons. The total counts meal portions, not order records or add-on units. Continuation pages repeat the period totals with a warning not to add them again. Long option lists and names wrap and continue without truncation; store headers and customer identity repeat on continuations.
 
 ## API
 

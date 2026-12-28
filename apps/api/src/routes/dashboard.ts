@@ -711,7 +711,6 @@ dashboardRoutes.get('/orders', async (c) => {
       createdAt: orders.createdAt,
       customerName: customers.name,
       customerPhone: customers.phone,
-      remark: orders.remark,
       hasPaymentReceipt: orders.paymentReceiptKey,
       paymentReceiptCleanupStatus: orders.paymentReceiptCleanupStatus,
       paymentReceiptDeletedAt: orders.paymentReceiptDeletedAt,
@@ -821,7 +820,6 @@ dashboardRoutes.get('/orders/:orderId', async (c) => {
       deliveryFeeSenSnapshot: orders.deliveryFeeSenSnapshot,
       pricingRuleNameSnapshot: orders.pricingRuleNameSnapshot,
       createdAt: orders.createdAt,
-      remark: orders.remark,
       hasPaymentReceipt: orders.paymentReceiptKey,
       customer: {
         id: customers.id,
@@ -898,7 +896,6 @@ dashboardRoutes.get('/orders/:orderId/pdf', requireRole('staff'), async (c) => {
       createdAt: orders.createdAt,
       customerName: customers.name,
       customerPhone: customers.phone,
-      remark: orders.remark,
       organizationName: tenants.name,
     })
     .from(orders)
@@ -922,7 +919,7 @@ dashboardRoutes.get('/orders/:orderId/pdf', requireRole('staff'), async (c) => {
     .where(scoped(orderItems, tenantId, eq(orderItems.orderId, orderId)))
     .orderBy(asc(orderItems.id))
 
-  const key = `private/${tenantId}/orders/${orderId}-v3.pdf`
+  const key = `private/${tenantId}/orders/${orderId}-v4.pdf`
   const cached = await c.env.DOCS_BUCKET.get(key)
   if (cached) {
     return new Response(cached.body, {

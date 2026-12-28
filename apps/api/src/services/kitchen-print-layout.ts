@@ -14,7 +14,6 @@ export interface KitchenPrintOrder {
   customerName: string
   mealCount: number
   lines: KitchenLine[]
-  remark: string | null
 }
 
 export interface KitchenPrintGroup {
@@ -53,13 +52,12 @@ export function prepareKitchenPrintPeriod(lines: KitchenLine[]) {
     const orders = orderMaps.get(key)!
     let order = orders.get(line.orderId)
     if (!order) {
-      order = { orderId: line.orderId, orderNumber: line.orderNumber, customerName: line.customerName, mealCount: 0, lines: [], remark: line.remark }
+      order = { orderId: line.orderId, orderNumber: line.orderNumber, customerName: line.customerName, mealCount: 0, lines: [] }
       orders.set(line.orderId, order)
       groups.get(key)!.orders.push(order)
     }
     order.lines.push(line)
     if (line.category === 'meal') order.mealCount += line.quantity
-    if (!order.remark && line.remark) order.remark = line.remark
   }
   const rows = summarizeKitchenLines(lines)
   return {

@@ -55,7 +55,6 @@ export interface KitchenLine {
   unitPriceSen?: number | null
   category: ProductKitchenCategory | null
   period: KitchenPeriod | null
-  remark: string | null
   addons: KitchenAddon[]
   issues: string[]
 }

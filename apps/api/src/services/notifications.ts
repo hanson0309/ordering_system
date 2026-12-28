@@ -100,7 +100,7 @@ function preparationDate() {
 async function loadOrderListRows(db: Db, tenantId: string, date: string, regionId?: string, pendingOnly = false) {
   const rows = await db.select({
     id: orders.id, orderNumber: orders.orderNumber, createdAt: orders.createdAt,
-    customerName: customers.name, customerPhone: customers.phone, remark: orders.remark,
+    customerName: customers.name, customerPhone: customers.phone,
     totalSen: orders.totalSen, regionName: regions.name, branchName: branches.name,
     item: {
       productNameSnapshot: orderItems.productNameSnapshot,

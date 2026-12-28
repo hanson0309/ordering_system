@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { PDFDocument } from 'pdf-lib'
-import { formatMalaysiaDateTime, formatOrderListAddOns, formatOrderPdfAddOns, groupOrderListRows, orderRemarkSeparatorY, pdfText, renderOrderListPdf, summarizeOrderListAddOns } from '../src/services/order-pdf'
+import { describe, expect, it, vi } from 'vitest'
+import { PDFDocument, PDFPage } from 'pdf-lib'
+import { formatMalaysiaDateTime, formatOrderListAddOns, formatOrderPdfAddOns, groupOrderListRows, pdfText, renderOrderListPdf, renderOrderPdf, summarizeOrderListAddOns } from '../src/services/order-pdf'
 
 describe('order PDF formatting', () => {
   it('keeps Chinese text instead of replacing it with question marks', () => {
@@ -13,9 +13,9 @@ describe('order PDF formatting', () => {
 
   it('groups orders by region and store while retaining unassigned orders', () => {
     const groups = groupOrderListRows([
-      { orderNumber: 'ORD-1', regionName: 'Central', branchName: 'K10', items: [], remark: null },
-      { orderNumber: 'ORD-2', regionName: 'Central', branchName: 'K11', items: [], remark: null },
-      { orderNumber: 'ORD-3', regionName: null, branchName: null, items: [], remark: null },
+      { orderNumber: 'ORD-1', regionName: 'Central', branchName: 'K10', items: [] },
+      { orderNumber: 'ORD-2', regionName: 'Central', branchName: 'K11', items: [] },
+      { orderNumber: 'ORD-3', regionName: null, branchName: null, items: [] },
     ] as any)
 
     expect(groups).toEqual([
@@ -36,14 +36,12 @@ describe('order PDF formatting', () => {
   it('formats only actual add-ons for the Add-Ons cell', () => {
     expect(formatOrderListAddOns({
       items: [{ productNameSnapshot: 'Nasi Lemak', quantity: 2, optionsSnapshot: [{ groupName: 'Drink', options: [{ optionName: '100 Plus', quantity: 1, unitPriceSen: 300 }] }] }],
-      remark: 'Less spicy',
     } as any)).toBe('Drink: 100 Plus x2')
   })
 
   it('shows a dash when an order has no actual add-ons', () => {
     expect(formatOrderListAddOns({
       items: [{ productNameSnapshot: 'Nasi Lemak', quantity: 2 }],
-      remark: 'Less spicy',
     } as any)).toBe('-')
   })
 
@@ -60,7 +58,6 @@ describe('order PDF formatting', () => {
   it('multiplies per-meal add-on selections by the ordered meal quantity', () => {
     expect(formatOrderListAddOns({
       items: [{ productNameSnapshot: 'Noodles', quantity: 3, optionsSnapshot: [{ groupName: 'Sauce', options: [{ optionName: 'Chili', quantity: 2, unitPriceSen: 0 }] }] }],
-      remark: null,
     } as any)).toContain('Chili x6')
   })
 
@@ -69,10 +66,6 @@ describe('order PDF formatting', () => {
       quantity: 3,
       optionsSnapshot: [{ groupName: 'Sauce', options: [{ optionName: 'Chili', quantity: 2, unitPriceSen: 0 }] }],
     })).toEqual(['  Sauce: Chili x6 (RM 0.00)'])
-  })
-
-  it('places remark separators above the next heading with a clear gap', () => {
-    expect(orderRemarkSeparatorY(300)).toBe(312)
   })
 
   it('creates an A4 landscape order-list page', async () => {
@@ -92,7 +85,6 @@ describe('order PDF formatting', () => {
         createdAt: new Date(),
         customerName: 'Customer',
         customerPhone: '0123456789',
-        remark: null,
         totalSen: 1600,
         regionName: 'UPM',
         branchName: 'K10 Morning',
@@ -112,7 +104,6 @@ describe('order PDF formatting', () => {
       createdAt: new Date(),
       customerName: `Customer ${index}`,
       customerPhone: '0123456789',
-      remark: null,
       totalSen: 850,
       regionName: 'UPM',
       branchName: `Location ${index}`,
@@ -130,7 +121,6 @@ describe('order PDF formatting', () => {
       createdAt: new Date(),
       customerName: 'Customer',
       customerPhone: '1',
-      remark: null,
       totalSen: 100,
       regionName: 'Central',
       branchName: `K${index}`,
@@ -141,46 +131,51 @@ describe('order PDF formatting', () => {
     expect(document.getPageCount()).toBeGreaterThan(1)
   })
 
-  it('adds a remark detail page when an order has a customer remark', async () => {
-    const remark = 'Please deliver to the library entrance and call me when you arrive. '.repeat(5)
-    const pdf = await renderOrderListPdf({
-      organizationName: 'Wonderful',
-      businessDate: '2026-11-09',
-      orders: [{
-        orderNumber: 'ORD-REMARK-1',
+  it('does not add a remark page for a historical order with a customer remark', async () => {
+    const drawSpy = vi.spyOn(PDFPage.prototype, 'drawText')
+    try {
+      const pdf = await renderOrderListPdf({
+        organizationName: 'Wonderful',
+        businessDate: '2026-11-09',
+        orders: [{
+          orderNumber: 'ORD-REMARK-1',
+          createdAt: new Date(),
+          customerName: 'Alya',
+          customerPhone: '0123456789',
+          remark: 'Please deliver to the library entrance.',
+          totalSen: 850,
+          regionName: 'UPM',
+          branchName: 'K10 Morning',
+          items: [{ productNameSnapshot: 'Chicken rice', quantity: 1 }],
+        } as any],
+      })
+      expect((await PDFDocument.load(pdf)).getPageCount()).toBe(1)
+      expect(drawSpy.mock.calls.map(([text]) => text).join(' ')).not.toContain('Please deliver to the library entrance.')
+    } finally {
+      drawSpy.mockRestore()
+    }
+  })
+
+  it('omits a historical remark from the individual order PDF', async () => {
+    const drawSpy = vi.spyOn(PDFPage.prototype, 'drawText')
+    try {
+      await renderOrderPdf({
+        organizationName: 'Wonderful',
+        orderNumber: 'ORD-REMARK-2',
+        status: 'pending',
+        totalSen: 850,
+        deliveryFeeSenSnapshot: 0,
+        pricingRuleNameSnapshot: null,
         createdAt: new Date(),
         customerName: 'Alya',
         customerPhone: '0123456789',
-        remark,
-        totalSen: 850,
-        regionName: 'UPM',
-        branchName: 'K10 Morning',
-        items: [{ productNameSnapshot: 'Chicken rice', quantity: 1 }],
-      }],
-    })
-    const document = await PDFDocument.load(pdf)
-
-    expect(document.getPageCount()).toBe(2)
-  })
-
-  it('paginates remark details when they exceed one page', async () => {
-    const orders = Array.from({ length: 30 }, (_, index) => ({
-      orderNumber: `ORD-REMARK-${index}`,
-      createdAt: new Date(),
-      customerName: `Customer ${index}`,
-      customerPhone: '0123456789',
-      remark: `Remark ${index}: please leave the meal at the front desk.`,
-      totalSen: 850,
-      regionName: 'UPM',
-      branchName: 'K10 Morning',
-      items: [{ productNameSnapshot: 'Chicken rice', quantity: 1 }],
-    }))
-    const document = await PDFDocument.load(await renderOrderListPdf({
-      organizationName: 'Wonderful',
-      businessDate: '2026-11-09',
-      orders,
-    }))
-
-    expect(document.getPageCount()).toBeGreaterThan(2)
+        remark: 'Leave this order at the library entrance.',
+        items: [{ productNameSnapshot: 'Chicken rice', unitPriceSenSnapshot: 850, quantity: 1 }],
+      } as any)
+      expect(drawSpy.mock.calls.map(([text]) => text).join(' ')).not.toContain('Leave this order at the library entrance.')
+      expect(drawSpy.mock.calls.map(([text]) => text)).not.toContain('Customer remark')
+    } finally {
+      drawSpy.mockRestore()
+    }
   })
 })

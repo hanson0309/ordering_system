@@ -24,7 +24,6 @@ export interface CreateOrderItemInput {
 export interface CreateOrderInput {
   idempotencyKey: string
   customer: { name: string; phone: string }
-  remark?: string | null
   items: CreateOrderItemInput[]
 }
 
@@ -193,7 +192,6 @@ export async function createOrder(
       branchId,
       orderNumber,
       customerId,
-      remark: input.remark?.trim() || null,
       deliveryFeeSenSnapshot: pricingRule?.deliveryFeeSen ?? 0,
       pricingRuleNameSnapshot: pricingRule?.name ?? null,
       totalSen,

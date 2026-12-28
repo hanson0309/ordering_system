@@ -74,7 +74,6 @@ export interface DashboardOrder {
   serviceSlots: Array<{ date: string; period: 'lunch' | 'dinner' | null }>
   customerName: string
   customerPhone: string
-  remark: string | null
   regionName: string | null
   branchName: string | null
   hasPaymentReceipt: boolean
