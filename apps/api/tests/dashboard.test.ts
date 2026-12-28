@@ -504,6 +504,76 @@ describe('tenant dashboard', () => {
     expect(body.orders.every((order) => !Object.hasOwn(order, 'remark'))).toBe(true)
   })
 
+  it('defaults the order list to the current Malaysia day and counts only matching orders', async () => {
+    const tenant = await createTenant('Today Orders', 'dashboard-today-orders')
+    const customerId = await createCustomer(tenant, 'Today Customer')
+    const todayStart = getMalaysiaDayStart(new Date())
+    const dayMs = 24 * 60 * 60 * 1000
+    await db().insert(orders).values([
+      { id: newId('order'), tenantId: tenant, customerId, orderNumber: 'YESTERDAY', totalSen: 100, idempotencyKey: newId('idem'), createdAt: new Date(todayStart.getTime() - 1000) },
+      { id: newId('order'), tenantId: tenant, customerId, orderNumber: 'TODAY', totalSen: 200, idempotencyKey: newId('idem'), createdAt: todayStart },
+      { id: newId('order'), tenantId: tenant, customerId, orderNumber: 'TOMORROW', totalSen: 300, idempotencyKey: newId('idem'), createdAt: new Date(todayStart.getTime() + dayMs) },
+    ])
+    const user = await createUser('dashboard-today-orders@example.com')
+    await addMembership(user, tenant, 'staff')
+    const cookie = await loginAndGetCookie('dashboard-today-orders@example.com')
+
+    const response = await SELF.fetch('https://test.local/api/dashboard/orders?limit=1', { headers: { cookie } })
+    const body = await response.json<{ orders: { orderNumber: string }[]; pagination: { limit: number; total: number } }>()
+
+    expect(response.status).toBe(200)
+    expect(body.orders.map((order) => order.orderNumber)).toEqual(['TODAY'])
+    expect(body.pagination).toMatchObject({ limit: 1, total: 1 })
+  })
+
+  it('filters order submission dates across Malaysia midnight with inclusive selected dates', async () => {
+    const tenant = await createTenant('Date Range Orders', 'dashboard-date-range-orders')
+    const customerId = await createCustomer(tenant, 'Date Range Customer')
+    await db().insert(orders).values([
+      { id: newId('order'), tenantId: tenant, customerId, orderNumber: 'BEFORE', totalSen: 100, idempotencyKey: newId('idem'), createdAt: new Date('2026-12-26T15:59:59.000Z') },
+      { id: newId('order'), tenantId: tenant, customerId, orderNumber: 'FIRST-DAY', totalSen: 200, idempotencyKey: newId('idem'), createdAt: new Date('2026-12-26T16:00:00.000Z') },
+      { id: newId('order'), tenantId: tenant, customerId, orderNumber: 'LAST-DAY', totalSen: 300, idempotencyKey: newId('idem'), createdAt: new Date('2026-12-28T15:59:59.000Z') },
+      { id: newId('order'), tenantId: tenant, customerId, orderNumber: 'AFTER', totalSen: 400, idempotencyKey: newId('idem'), createdAt: new Date('2026-12-28T16:00:00.000Z') },
+    ])
+    const user = await createUser('dashboard-date-range-orders@example.com')
+    await addMembership(user, tenant, 'staff')
+    const cookie = await loginAndGetCookie('dashboard-date-range-orders@example.com')
+    const headers = { cookie }
+
+    const range = await SELF.fetch('https://test.local/api/dashboard/orders?dateScope=range&fromDate=2026-12-27&toDate=2026-12-28&limit=1', { headers })
+    const firstPage = await range.json<{ orders: { orderNumber: string }[]; pagination: { total: number } }>()
+    expect(range.status).toBe(200)
+    expect(firstPage.orders.map((order) => order.orderNumber)).toEqual(['LAST-DAY'])
+    expect(firstPage.pagination.total).toBe(2)
+
+    const secondPage = await SELF.fetch('https://test.local/api/dashboard/orders?dateScope=range&fromDate=2026-12-27&toDate=2026-12-28&limit=1&offset=1', { headers })
+    await expect(secondPage.json()).resolves.toMatchObject({ orders: [{ orderNumber: 'FIRST-DAY' }], pagination: { total: 2 } })
+
+    const all = await SELF.fetch('https://test.local/api/dashboard/orders?dateScope=all', { headers })
+    const allBody = await all.json<{ orders: { orderNumber: string }[]; pagination: { total: number } }>()
+    expect(all.status).toBe(200)
+    expect(allBody.pagination.total).toBe(4)
+    expect(allBody.orders.map((order) => order.orderNumber)).toEqual(['AFTER', 'LAST-DAY', 'FIRST-DAY', 'BEFORE'])
+  })
+
+  it('rejects invalid order date ranges', async () => {
+    const tenant = await createTenant('Invalid Dates', 'dashboard-invalid-dates')
+    const user = await createUser('dashboard-invalid-dates@example.com')
+    await addMembership(user, tenant, 'staff')
+    const cookie = await loginAndGetCookie('dashboard-invalid-dates@example.com')
+
+    for (const query of [
+      'dateScope=range&fromDate=2026-12-27',
+      'dateScope=range&fromDate=2026-02-30&toDate=2026-03-01',
+      'dateScope=range&fromDate=2026-12-29&toDate=2026-12-27',
+      'dateScope=invalid',
+    ]) {
+      const response = await SELF.fetch(`https://test.local/api/dashboard/orders?${query}`, { headers: { cookie } })
+      expect(response.status).toBe(400)
+      await expect(response.json()).resolves.toEqual({ error: 'invalid_date_range' })
+    }
+  })
+
   it('lists distinct customer-selected meal dates instead of the order submission time', async () => {
     const tenant = await createTenant('Meal Date List', 'dashboard-meal-date-list')
     const customerId = await createCustomer(tenant, 'Meal Customer')
@@ -524,7 +594,7 @@ describe('tenant dashboard', () => {
     await addMembership(user, tenant, 'staff')
     const cookie = await loginAndGetCookie('dashboard-meal-date-list@example.com')
 
-    const response = await SELF.fetch('https://test.local/api/dashboard/orders', { headers: { cookie } })
+    const response = await SELF.fetch('https://test.local/api/dashboard/orders?dateScope=all', { headers: { cookie } })
     const body = await response.json<{ orders: { orderNumber: string; serviceSlots: { date: string; period: string | null }[] }[] }>()
 
     expect(response.status).toBe(200)

@@ -553,6 +553,30 @@ function parseOptionalStatus(value: string | undefined) {
     : null
 }
 
+const dashboardDatePattern = /^\d{4}-\d{2}-\d{2}$/
+
+function validDashboardDate(value: string | undefined): value is string {
+  if (!value || !dashboardDatePattern.test(value)) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+function malaysiaDateString(now = new Date()) {
+  return new Date(now.getTime() + MALAYSIA_OFFSET_MS).toISOString().slice(0, 10)
+}
+
+type DashboardOrderDateFilter = { mode: 'all' } | { mode: 'range'; fromDate: string; toDate: string }
+
+function parseDashboardOrderDateFilter(c: DashboardContext): DashboardOrderDateFilter | null {
+  const scope = c.req.query('dateScope') ?? 'today'
+  if (scope === 'all') return { mode: 'all' }
+  if (scope !== 'today' && scope !== 'range') return null
+  const fromDate = scope === 'today' ? malaysiaDateString() : c.req.query('fromDate')
+  const toDate = scope === 'today' ? fromDate : c.req.query('toDate')
+  if (!validDashboardDate(fromDate) || !validDashboardDate(toDate) || fromDate > toDate) return null
+  return { mode: 'range', fromDate, toDate }
+}
+
 async function resolveBranch(c: DashboardContext): Promise<{ id: string; tenantId: string; name: string; slug: string | null; address: string | null; isDefault: boolean } | null | false> {
   const branchId = c.req.query('branchId')
   if (!branchId) return null
@@ -693,12 +717,18 @@ dashboardRoutes.get('/orders', async (c) => {
   const branchId = branch?.id ?? null
   const status = parseOptionalStatus(c.req.query('status'))
   if (status === null) return c.json({ error: 'invalid_status' }, 400)
+  const dateFilter = parseDashboardOrderDateFilter(c)
+  if (!dateFilter) return c.json({ error: 'invalid_date_range' }, 400)
   const { limit, offset } = parsePagination(c)
   const db = createDb(c.env)
   const regionPredicate = region
     ? inArray(orders.branchId, db.select({ id: branches.id }).from(branches).where(and(eq(branches.tenantId, tenantId), eq(branches.regionId, region.id))))
     : undefined
-  const predicate = scoped(orders, tenantId, and(optionalOrderBranchPredicate(orders, branchId), regionPredicate, status ? eq(orders.status, status) : undefined))
+  const datePredicate = dateFilter.mode === 'all' ? undefined : and(
+    gte(orders.createdAt, new Date(`${dateFilter.fromDate}T00:00:00+08:00`)),
+    lt(orders.createdAt, new Date(new Date(`${dateFilter.toDate}T00:00:00+08:00`).getTime() + 24 * 60 * 60 * 1000)),
+  )
+  const predicate = scoped(orders, tenantId, and(optionalOrderBranchPredicate(orders, branchId), regionPredicate, status ? eq(orders.status, status) : undefined, datePredicate))
 
   const rows = await db
     .select({

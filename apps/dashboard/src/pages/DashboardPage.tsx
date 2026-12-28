@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ApiError,
@@ -64,6 +64,7 @@ import type {
   DashboardAddonConfig,
   DashboardAddonGroup,
   DashboardAddonOption,
+  DashboardOrderDateScope,
 } from '../lib/api'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { compressImage } from '../lib/image'
@@ -81,6 +82,38 @@ import KitchenCategorySelect from '../components/KitchenCategorySelect'
 import type { ProductKitchenCategory, AddonKitchenCategory } from '../../../../shared/kitchen'
 
 type Tab = 'overview' | 'orders' | 'catalog' | 'stores' | 'settings' | 'users' | 'storage'
+type OrderDateFilter = {
+  dateScope: DashboardOrderDateScope
+  fromDate: string
+  toDate: string
+}
+const ORDER_PAGE_SIZE = 50
+
+function orderQuery(regionId: string | null, filter: OrderDateFilter, page: number) {
+  return {
+    limit: ORDER_PAGE_SIZE,
+    offset: page * ORDER_PAGE_SIZE,
+    regionId,
+    dateScope: filter.dateScope,
+    fromDate: filter.dateScope === 'range' ? filter.fromDate : undefined,
+    toDate: filter.dateScope === 'range' ? filter.toDate : undefined,
+  }
+}
+
+function displayOrders(orders: DashboardOrder[]) {
+  return orders.map((order) => order.notificationError ? { ...order, notificationStatus: order.notificationError } : order)
+}
+
+function malaysiaToday() {
+  const values = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kuala_Lumpur',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date()).map((part) => [part.type, part.value]))
+  return `${values.year}-${values.month}-${values.day}`
+}
+
 export default function DashboardPage() {
   const { t } = useLanguage()
   const navigate = useNavigate()
@@ -91,6 +124,11 @@ export default function DashboardPage() {
   const [analyticsPeriod, setAnalyticsPeriod] = useState<DashboardAnalyticsPeriod>('month')
   const [analyticsLoading, setAnalyticsLoading] = useState(false)
   const [orders, setOrders] = useState<DashboardOrder[]>([])
+  const [recentOrders, setRecentOrders] = useState<DashboardOrder[]>([])
+  const [orderTotal, setOrderTotal] = useState(0)
+  const [orderPage, setOrderPage] = useState(0)
+  const [orderPageLoading, setOrderPageLoading] = useState(false)
+  const orderRequestEpoch = useRef(0)
   const [products, setProducts] = useState<DashboardProduct[]>([])
   const [categories, setCategories] = useState<DashboardCategory[]>([])
   const [branches, setBranches] = useState<DashboardBranch[]>([])
@@ -107,6 +145,10 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null)
   const [newOrderCount, setNewOrderCount] = useState(0)
   const [sendingOrderList, setSendingOrderList] = useState(false)
+  const [orderDateFilter, setOrderDateFilter] = useState<OrderDateFilter>(() => {
+    const today = malaysiaToday()
+    return { dateScope: 'today', fromDate: today, toDate: today }
+  })
 
   const activeOrganization = useMemo(
     () => organizations.find((organization) => organization.tenantId === activeTenantId) ?? null,
@@ -114,9 +156,13 @@ export default function DashboardPage() {
   )
   const canManageCatalog = activeOrganization?.role === 'owner' || activeOrganization?.role === 'admin'
 
-  async function loadDashboard(branchOverride?: string | null, regionOverride?: string | null) {
+  async function loadDashboard(branchOverride?: string | null, regionOverride?: string | null, dateOverride?: OrderDateFilter) {
     setLoading(true)
     setError(null)
+    const requestEpoch = ++orderRequestEpoch.current
+    setOrderPageLoading(false)
+    const dateFilter = dateOverride ?? orderDateFilter
+    const page = regionOverride !== undefined || dateOverride ? 0 : orderPage
     try {
       const orgs = await getOrganizations()
       setOrganizations(orgs.organizations)
@@ -142,30 +188,36 @@ export default function DashboardPage() {
       setBranches(branchRes.branches)
       const selectedBranchId = selectBranchId(branchRes.branches, activeBranchId, branchOverride)
       setActiveBranchId(selectedBranchId)
-      const [summaryRes, ordersRes, productsRes, categoriesRes, settingsRes, usersRes, pricingRulesRes] = await Promise.all([
+      const [summaryRes, ordersRes, recentRes, productsRes, categoriesRes, settingsRes, usersRes, pricingRulesRes] = await Promise.all([
         getDashboardSummary(null, analyticsPeriod, selectedRegionId),
-        getDashboardOrders({ limit: 50, regionId: selectedRegionId }),
+        getDashboardOrders(orderQuery(selectedRegionId, dateFilter, page)),
+        getDashboardOrders({ limit: 8, regionId: selectedRegionId, dateScope: 'all' }),
         getDashboardProducts(selectedRegionId),
         getDashboardCategories(selectedRegionId),
         getDashboardSettings(),
         orgs.isPlatformAdmin ? getDashboardUsers() : Promise.resolve({ users: [] as DashboardUser[] }),
         getDashboardPricingRules(),
       ])
+      if (requestEpoch !== orderRequestEpoch.current) return
       setSummary(summaryRes)
-      setOrders(ordersRes.orders.map((order) => order.notificationError ? { ...order, notificationStatus: order.notificationError } : order))
+      setOrders(displayOrders(ordersRes.orders))
+      setRecentOrders(displayOrders(recentRes.orders))
+      setOrderTotal(ordersRes.pagination.total)
+      setOrderPage(page)
       setProducts(productsRes.products)
       setCategories(categoriesRes.categories)
       setSettings(settingsRes)
       setDashboardUsers(usersRes.users)
       setPricingRules(pricingRulesRes.pricingRules)
     } catch (err) {
+      if (requestEpoch !== orderRequestEpoch.current) return
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         navigate('/dashboard/login', { replace: true })
       } else {
         setError(t('Dashboard data failed to load. Please try again.'))
       }
     } finally {
-      setLoading(false)
+      if (requestEpoch === orderRequestEpoch.current) setLoading(false)
     }
   }
 
@@ -174,21 +226,30 @@ export default function DashboardPage() {
   }, [])
 
   useEffect(() => {
-    if (!activeOrganization || loading) return
+    if (!activeOrganization || loading || orderPageLoading) return
+    let active = true
     const refresh = window.setInterval(async () => {
+      const requestEpoch = orderRequestEpoch.current
       try {
-        const [summaryRes, ordersRes] = await Promise.all([getDashboardSummary(null, analyticsPeriod, activeRegionId), getDashboardOrders({ limit: 50, regionId: activeRegionId })])
-        const previousIds = new Set(orders.map((order) => order.id))
-        const newOrders = ordersRes.orders.filter((order) => !previousIds.has(order.id) && order.status === 'pending')
+        const [summaryRes, ordersRes, recentRes] = await Promise.all([
+          getDashboardSummary(null, analyticsPeriod, activeRegionId),
+          getDashboardOrders(orderQuery(activeRegionId, orderDateFilter, orderPage)),
+          getDashboardOrders({ limit: 8, regionId: activeRegionId, dateScope: 'all' }),
+        ])
+        if (!active || requestEpoch !== orderRequestEpoch.current) return
+        const previousIds = new Set(recentOrders.map((order) => order.id))
+        const newOrders = recentRes.orders.filter((order) => !previousIds.has(order.id) && order.status === 'pending')
         if (newOrders.length > 0) setNewOrderCount((count) => count + newOrders.length)
         setSummary(summaryRes)
-        setOrders(ordersRes.orders.map((order) => order.notificationError ? { ...order, notificationStatus: order.notificationError } : order))
+        setOrders(displayOrders(ordersRes.orders))
+        setRecentOrders(displayOrders(recentRes.orders))
+        setOrderTotal(ordersRes.pagination.total)
       } catch {
         // The regular dashboard request will surface an auth or server error.
       }
     }, 15000)
-    return () => window.clearInterval(refresh)
-  }, [activeOrganization, activeBranchId, activeRegionId, analyticsPeriod, loading, orders])
+    return () => { active = false; window.clearInterval(refresh) }
+  }, [activeOrganization, activeRegionId, analyticsPeriod, loading, orderPageLoading, orderPage, recentOrders, orderDateFilter])
 
   async function handleAnalyticsPeriodChange(period: DashboardAnalyticsPeriod) {
     setAnalyticsPeriod(period)
@@ -213,6 +274,33 @@ export default function DashboardPage() {
       await loadDashboard(null, null)
     } catch {
       setError(t('Unable to switch organization.'))
+    }
+  }
+
+  async function handleOrderDateFilterChange(next: OrderDateFilter) {
+    if (next.dateScope === 'range' && (!next.fromDate || !next.toDate || next.fromDate > next.toDate)) {
+      setError(t('Invalid date range'))
+      return
+    }
+    setOrderDateFilter(next)
+    await loadDashboard(undefined, undefined, next)
+  }
+
+  async function handleOrderPageChange(nextPage: number) {
+    if (nextPage < 0 || nextPage * ORDER_PAGE_SIZE >= orderTotal) return
+    const requestEpoch = ++orderRequestEpoch.current
+    setOrderPageLoading(true)
+    setError(null)
+    try {
+      const result = await getDashboardOrders(orderQuery(activeRegionId, orderDateFilter, nextPage))
+      if (requestEpoch !== orderRequestEpoch.current) return
+      setOrders(displayOrders(result.orders))
+      setOrderTotal(result.pagination.total)
+      setOrderPage(nextPage)
+    } catch {
+      if (requestEpoch === orderRequestEpoch.current) setError(t('Dashboard data failed to load. Please try again.'))
+    } finally {
+      if (requestEpoch === orderRequestEpoch.current) setOrderPageLoading(false)
     }
   }
 
@@ -295,8 +383,8 @@ export default function DashboardPage() {
           {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
           {message && <p role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</p>}
           {newOrderCount > 0 && <button type="button" onClick={() => { setNewOrderCount(0); setTab('orders') }} className="mb-4 w-full rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm font-medium text-amber-900">{t('There are {count} new orders. Click to view.', { count: newOrderCount })}</button>}
-          {tab === 'overview' && <Overview summary={summary} period={analyticsPeriod} analyticsLoading={analyticsLoading} onPeriodChange={handleAnalyticsPeriodChange} orders={orders} onRetryNotification={handleRetryNotification} />}
-          {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} regionId={activeRegionId} canManage={canManageCatalog} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} onRetryNotification={handleRetryNotification} /></div>}
+          {tab === 'overview' && <Overview summary={summary} period={analyticsPeriod} analyticsLoading={analyticsLoading} onPeriodChange={handleAnalyticsPeriodChange} orders={recentOrders} onRetryNotification={handleRetryNotification} />}
+          {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} regionId={activeRegionId} canManage={canManageCatalog} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} onRetryNotification={handleRetryNotification} dateFilter={orderDateFilter} onDateFilterChange={handleOrderDateFilterChange} page={orderPage} total={orderTotal} pageLoading={orderPageLoading} onPageChange={handleOrderPageChange} /></div>}
           {tab === 'catalog' && <Catalog key={activeRegionId} regionName={regions.find((region) => region.id === activeRegionId)?.name ?? ''} products={products} categories={categories} pricingRules={pricingRules} regionId={activeRegionId} canManage={canManageCatalog && Boolean(activeRegionId)} onCreated={loadDashboard} />}
           {tab === 'stores' && <Stores tenantSlug={activeOrganization.slug} regions={regions} activeRegionId={activeRegionId} allBranches={allBranches} pricingRules={pricingRules} canManage={canManageCatalog} onBranchesChanged={loadDashboard} />}
           {tab === 'settings' && <div className="space-y-6"><Settings settings={settings} canManage={canManageCatalog} onSaved={loadDashboard} />{isPlatformAdmin && <WhatsAppSettings />}</div>}
@@ -315,18 +403,75 @@ function Overview({ summary, period, analyticsLoading, onPeriodChange, orders, o
   return <div className="space-y-6"><section className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t('Data analysis')}</h2><p className="mt-1 text-sm text-slate-500">{t('Track orders, revenue, and product performance.')}</p></div><div className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">{periods.map(([key, label]) => <button key={key} type="button" onClick={() => void onPeriodChange(key)} disabled={analyticsLoading} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ${period === key ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}>{label}</button>)}</div></div></section><div className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Orders')}</p><p className="mt-2 text-2xl font-semibold">{summary?.orderCount ?? 0}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Sales')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.totalSen ?? 0)}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Average order value')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.averageOrderValueSen ?? 0)}</p></div></div><div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]"><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Order and sales trend')}</h2></div>{summary?.trend.length ? <div className="space-y-3 p-4">{summary.trend.map((point) => <div key={point.label} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3 text-sm"><span className="text-slate-500">{point.label}</span><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-amber-500" style={{ width: `${Math.max((point.totalSen / maxTrendValue) * 100, 3)}%` }} /></div><span className="text-right font-medium">{formatSen(point.totalSen)}</span></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Top products')}</h2></div>{summary?.topProducts.length ? <div className="divide-y divide-slate-100">{summary.topProducts.map((product, index) => <div key={product.name} className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-3"><span className="text-sm font-semibold text-slate-400">{index + 1}</span><span className="truncate font-medium">{product.name}</span></div><div className="shrink-0 text-right"><p className="text-sm font-medium">{product.quantity} {t('sold')}</p><p className="text-xs text-slate-400">{formatSen(product.totalSen)}</p></div></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section></div><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Recent orders')}</h2></div><OrdersTable orders={orders.slice(0, 8)} onRetryNotification={onRetryNotification} /></section></div>
 }
 
-function Orders({ orders, regionId, canManage, sendingOrderList, onSendOrderListNow, onRetryNotification }: { orders: DashboardOrder[]; regionId: string | null; canManage: boolean; sendingOrderList: boolean; onSendOrderListNow: () => Promise<void>; onRetryNotification: (orderId: string) => Promise<void> }) {
+function Orders({ orders, regionId, canManage, sendingOrderList, onSendOrderListNow, onRetryNotification, dateFilter, onDateFilterChange, page, total, pageLoading, onPageChange }: {
+  orders: DashboardOrder[]
+  regionId: string | null
+  canManage: boolean
+  sendingOrderList: boolean
+  onSendOrderListNow: () => Promise<void>
+  onRetryNotification: (orderId: string) => Promise<void>
+  dateFilter: OrderDateFilter
+  onDateFilterChange: (filter: OrderDateFilter) => Promise<void>
+  page: number
+  total: number
+  pageLoading: boolean
+  onPageChange: (page: number) => Promise<void>
+}) {
   const { t } = useLanguage()
-  return <section className="rounded-xl border border-slate-200 bg-white"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4"><div><h2 className="font-semibold">{t('Order list')}</h2><p className="mt-1 text-sm text-slate-500">{t('Only orders from the selected region are shown.')}</p></div><div className="flex flex-wrap gap-2"><a href={getDashboardOrderListDownloadUrl(regionId)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">{t('Download PDF')}</a>{canManage && <button type="button" onClick={() => void onSendOrderListNow()} disabled={sendingOrderList} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{sendingOrderList ? t('Sending order list...') : t('Summarize and send now')}</button>}</div></div><OrdersTable orders={orders} onRetryNotification={onRetryNotification} /></section>
+  const [draftScope, setDraftScope] = useState(dateFilter.dateScope)
+  const [draftFromDate, setDraftFromDate] = useState(dateFilter.fromDate)
+  const [draftToDate, setDraftToDate] = useState(dateFilter.toDate)
+  useEffect(() => {
+    setDraftScope(dateFilter.dateScope)
+    setDraftFromDate(dateFilter.fromDate)
+    setDraftToDate(dateFilter.toDate)
+  }, [dateFilter.dateScope, dateFilter.fromDate, dateFilter.toDate])
+  const rangeIsValid = draftFromDate.length > 0 && draftToDate.length > 0 && draftFromDate <= draftToDate
+  const changeScope = (scope: DashboardOrderDateScope) => {
+    setDraftScope(scope)
+    if (scope === 'range') return
+    const today = malaysiaToday()
+    void onDateFilterChange({ dateScope: scope, fromDate: today, toDate: today })
+  }
+  return <section className="rounded-xl border border-slate-200 bg-white">
+    <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 px-4 py-4">
+      <div><h2 className="font-semibold">{t('Order list')}</h2><p className="mt-1 text-sm text-slate-500">{t('Only orders from the selected region are shown.')}</p></div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs font-medium text-slate-600">{t('Order date (Malaysia time)')}
+          <select value={draftScope} onChange={(event) => changeScope(event.target.value as DashboardOrderDateScope)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900">
+            <option value="today">{t('Today')}</option>
+            <option value="all">{t('All dates')}</option>
+            <option value="range">{t('Custom range')}</option>
+          </select>
+        </label>
+        {draftScope === 'range' && <>
+          <label className="text-xs font-medium text-slate-600">{t('Start date')}<input type="date" value={draftFromDate} onChange={(event) => setDraftFromDate(event.target.value)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900" /></label>
+          <label className="text-xs font-medium text-slate-600">{t('End date')}<input type="date" value={draftToDate} onChange={(event) => setDraftToDate(event.target.value)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900" /></label>
+          <button type="button" disabled={!rangeIsValid} onClick={() => void onDateFilterChange({ dateScope: 'range', fromDate: draftFromDate, toDate: draftToDate })} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{t('Apply filter')}</button>
+        </>}
+        <a href={getDashboardOrderListDownloadUrl(regionId)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">{t('Download PDF')}</a>
+        {canManage && <button type="button" onClick={() => void onSendOrderListNow()} disabled={sendingOrderList} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{sendingOrderList ? t('Sending order list...') : t('Summarize and send now')}</button>}
+      </div>
+    </div>
+    <OrdersTable orders={orders} onRetryNotification={onRetryNotification} />
+    {total > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-sm">
+      <span className="text-slate-600">{t('Showing {from}–{to} of {total} orders', { from: page * ORDER_PAGE_SIZE + 1, to: page * ORDER_PAGE_SIZE + orders.length, total })}</span>
+      <div className="flex gap-2">
+        <button type="button" disabled={pageLoading || page === 0} onClick={() => void onPageChange(page - 1)} className="rounded-lg border border-slate-300 px-3 py-2 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">{t('Previous page')}</button>
+        <button type="button" disabled={pageLoading || (page + 1) * ORDER_PAGE_SIZE >= total} onClick={() => void onPageChange(page + 1)} className="rounded-lg border border-slate-300 px-3 py-2 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">{pageLoading ? t('Loading orders...') : t('Next page')}</button>
+      </div>
+    </div>}
+  </section>
 }
 
 function OrdersTable({ orders, onRetryNotification }: { orders: DashboardOrder[]; onRetryNotification: (orderId: string) => Promise<void> }) {
   const { t, language } = useLanguage()
   if (orders.length === 0) return <p className="px-4 py-12 text-center text-sm text-slate-500">{t('No orders yet.')}</p>
   const notificationLabel = (status: string | null, error: string | null = null) => error === 'whatsapp_not_configured' ? (language === 'en' ? 'WhatsApp not configured' : 'WhatsApp 未配置') : error === 'whatsapp_rejected' ? (language === 'en' ? 'WhatsApp rejected' : 'WhatsApp 拒绝发送') : error === 'whatsapp_unreachable' ? (language === 'en' ? 'WhatsApp unavailable' : 'WhatsApp 暂时无法连接') : status === 'sent' ? (language === 'en' ? 'Accepted by WhatsApp' : 'WhatsApp 已接收') : status === 'failed' ? t('Failed') : status === 'retry_scheduled' ? t('Retry scheduled') : t('Pending')
-  return <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-left text-sm">
+  return <div className="overflow-x-auto"><table className="w-full min-w-[1100px] text-left text-sm">
     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>
       <th className="px-4 py-3 font-medium">{t('Order')}</th>
+      <th className="px-4 py-3 font-medium">{t('Order date (Malaysia time)')}</th>
       <th className="px-4 py-3 font-medium">{t('Region')}</th>
       <th className="px-4 py-3 font-medium">{t('Store')}</th>
       <th className="px-4 py-3 font-medium">{t('Customer')}</th>
@@ -338,6 +483,7 @@ function OrdersTable({ orders, onRetryNotification }: { orders: DashboardOrder[]
     </tr></thead>
     <tbody className="divide-y divide-slate-100">{orders.map((order) => <tr key={order.id}>
       <td className="px-4 py-3 font-medium">{order.orderNumber}</td>
+      <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">{new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(order.createdAt))}</td>
       <td className="px-4 py-3 text-slate-600">{order.regionName ?? t('Unassigned')}</td>
       <td className="px-4 py-3 text-slate-600">{order.branchName ?? t('General')}</td>
       <td className="px-4 py-3"><div>{order.customerName}</div><div className="text-xs text-slate-400">{order.customerPhone}</div></td>

@@ -54,6 +54,7 @@ export interface DashboardSummary {
 }
 
 export type DashboardAnalyticsPeriod = 'today' | 'week' | 'month'
+export type DashboardOrderDateScope = 'today' | 'all' | 'range'
 
 export interface CloudflareStorageUsage {
   checkedAt: string
@@ -379,13 +380,25 @@ export function getDashboardSummary(branchId?: string | null, period: DashboardA
   return request<DashboardSummary>(`/dashboard/summary?${query.toString()}`)
 }
 
-export function getDashboardOrders(params: { status?: string; limit?: number; offset?: number; branchId?: string | null; regionId?: string | null } = {}) {
+export function getDashboardOrders(params: {
+  status?: string
+  limit?: number
+  offset?: number
+  branchId?: string | null
+  regionId?: string | null
+  dateScope?: DashboardOrderDateScope
+  fromDate?: string
+  toDate?: string
+} = {}) {
   const query = new URLSearchParams()
   if (params.status) query.set('status', params.status)
   if (params.limit !== undefined) query.set('limit', String(params.limit))
   if (params.offset !== undefined) query.set('offset', String(params.offset))
   if (params.branchId) query.set('branchId', params.branchId)
   if (params.regionId) query.set('regionId', params.regionId)
+  if (params.dateScope) query.set('dateScope', params.dateScope)
+  if (params.fromDate) query.set('fromDate', params.fromDate)
+  if (params.toDate) query.set('toDate', params.toDate)
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return request<{ orders: DashboardOrder[]; pagination: { limit: number; offset: number; total: number } }>(
     `/dashboard/orders${suffix}`,
