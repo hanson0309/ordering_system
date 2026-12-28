@@ -42,17 +42,21 @@ export default function CartPage() {
   const { t, language } = useLanguage()
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
-  const [remark, setRemark] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [idempotencyKey] = useState(newIdempotencyKey)
   const storeSlug = storePath
+  const canSubmit = !submitting && lines.length > 0 && name.length > 0 && phone.trim().length > 0
 
   async function handleCheckout() {
-    if (lines.length === 0 || !name.trim() || !phone.trim()) return
+    if (!canSubmit) return
     setSubmitting(true); setError(null)
     try {
-      const order = await submitOrder(storeSlug, { idempotencyKey, customer: { name: name.trim(), phone: phone.trim() }, remark: remark.trim() || undefined, items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity, serviceDate: line.product.serviceDate ?? undefined, options: line.options })) })
+      const order = await submitOrder(storeSlug, {
+        idempotencyKey,
+        customer: { name, phone: phone.trim() },
+        items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity, serviceDate: line.product.serviceDate ?? undefined, options: line.options })),
+      })
       clear(); navigate(`${storeUrlBase}/order/${order.orderId}`, { state: order })
     } catch (err) {
       const cutoff = err instanceof ApiError && err.cutoffAt ? new Intl.DateTimeFormat(language === 'zh' ? 'zh-MY' : 'en-MY', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(err.cutoffAt)) : null
@@ -66,9 +70,30 @@ export default function CartPage() {
       {lines.length > 0 && <CartOrderDetails lines={lines} setQuantity={setQuantity} removeItem={removeItem} subtotalSen={subtotalSen} deliveryFeeSen={deliveryFeeSen} pricingRuleName={pricingRuleName} totalSen={totalSen} t={t} />}
       {lines.length === 0 ? <section className="rounded-2xl border border-slate-200 bg-white px-5 py-16 text-center"><p className="font-medium">{t('Your cart is empty')}</p><Link to={storeUrlBase} className="mt-4 inline-flex rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white">{t('Choose products')}</Link></section> : <>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">{t('Contact details')}</h2><p className="mt-1 text-sm text-slate-500">{t('The store will contact you by phone to confirm your order.')}</p><div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="text-sm font-medium">{t('Name')}<input required value={name} onChange={(event) => setName(event.target.value)} maxLength={120} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100" placeholder={t('What should we call you?')} /></label><label className="text-sm font-medium">{t('Phone number')}<input required value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={20} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100" placeholder={t('e.g. 0123456789')} /></label></div><label className="mt-4 block text-sm font-medium">{t('Order remark')}<textarea value={remark} onChange={(event) => setRemark(event.target.value)} maxLength={500} rows={3} className="mt-2 w-full resize-y rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100" placeholder={t('Remark placeholder')} /></label></section>
+        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 className="font-semibold">{t('Contact details')}</h2>
+          <p className="mt-1 text-sm text-slate-500">{t('The store will contact you by phone to confirm your order.')}</p>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <label className="text-sm font-medium">
+              {t('Name')} <span className="text-xs font-normal text-slate-500">{t('1–3 English letters')}</span>
+              <input
+                required
+                value={name}
+                onChange={(event) => setName(event.target.value.replace(/[^A-Za-z]/g, '').slice(0, 3))}
+                maxLength={3}
+                spellCheck={false}
+                className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100"
+                placeholder={t('e.g. Tan')}
+              />
+            </label>
+            <label className="text-sm font-medium">
+              {t('Phone number')}
+              <input required value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={20} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100" placeholder={t('e.g. 0123456789')} />
+            </label>
+          </div>
+        </section>
         {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-        <button type="button" onClick={() => void handleCheckout()} disabled={submitting || !name.trim() || !phone.trim()} className="w-full rounded-xl bg-slate-950 px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">{submitting ? t('Submitting...') : `${t('Submit order')} · ${formatSen(totalSen)}`}</button>
+        <button type="button" onClick={() => void handleCheckout()} disabled={!canSubmit} className="w-full rounded-xl bg-slate-950 px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">{submitting ? t('Submitting...') : `${t('Submit order')} · ${formatSen(totalSen)}`}</button>
       </>}
     </main>
   </div>

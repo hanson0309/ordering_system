@@ -374,7 +374,7 @@ describe('tenant dashboard', () => {
       const product = await createProduct(tenant)
       const createdOrder = await postPublicOrder('telegram-platform-settings', {
         idempotencyKey: 'telegram-shared-config-order',
-        customer: { name: 'Telegram Customer', phone: '0165555555' },
+        customer: { name: 'Tia', phone: '0165555555' },
         items: [{ productId: product, quantity: 1 }],
       })
       expect(createdOrder.status).toBe(201)
@@ -446,7 +446,7 @@ describe('tenant dashboard', () => {
     await createProduct(upm, { name: 'UPM Product' })
     await postPublicOrder('dashboard-ne-1', {
       idempotencyKey: 'dashboard-ne-order-1',
-      customer: { name: 'NE Customer', phone: '0161111111' },
+      customer: { name: 'NE', phone: '0161111111' },
       items: [{ productId: neProduct, quantity: 1 }],
     })
 
@@ -458,7 +458,7 @@ describe('tenant dashboard', () => {
     const ordersResponse = await SELF.fetch(`https://test.local/api/dashboard/orders?branchId=${neBranch.id}`, { headers: { cookie } })
     const ordersBody = await ordersResponse.json<{ orders: { customerName: string }[] }>()
     expect(ordersResponse.status).toBe(200)
-    expect(ordersBody.orders.map((order) => order.customerName)).toEqual(['NE Customer'])
+    expect(ordersBody.orders.map((order) => order.customerName)).toEqual(['NE'])
 
     const crossTenantPatch = await SELF.fetch(`https://test.local/api/dashboard/products/${await createProduct(upm)}`, {
       method: 'PATCH',
@@ -568,7 +568,7 @@ describe('tenant dashboard', () => {
     const product = await createProduct(tenant, { priceSen: 2500 })
     const orderResponse = await postPublicOrder('dashboard-role-1', {
       idempotencyKey: 'dashboard-role-order-1',
-      customer: { name: 'Role Customer', phone: '0162222222' },
+      customer: { name: 'Roy', phone: '0162222222' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await orderResponse.json<{ orderId: string }>()
@@ -917,7 +917,7 @@ describe('tenant dashboard', () => {
     const product = await createProduct(ne, { name: 'PDF Product', priceSen: 1200 })
     const orderResponse = await postPublicOrder('dashboard-pdf-ne', {
       idempotencyKey: 'dashboard-pdf-order-1',
-      customer: { name: 'PDF Customer', phone: '0163333333' },
+      customer: { name: 'PDF', phone: '0163333333' },
       items: [{ productId: product, quantity: 2 }],
     })
     const { orderId } = await orderResponse.json<{ orderId: string }>()
@@ -945,7 +945,7 @@ describe('tenant dashboard', () => {
     const product = await createProduct(tenant, { priceSen: 800 })
     const response = await postPublicOrder('dashboard-notify-offline', {
       idempotencyKey: 'dashboard-notify-offline-order',
-      customer: { name: 'Offline Customer', phone: '0164444444' },
+      customer: { name: 'Oli', phone: '0164444444' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await response.json<{ orderId: string }>()
@@ -1004,13 +1004,13 @@ describe('tenant dashboard', () => {
     await db().update(products).set({ branchId: northBranchId }).where(eq(products.id, northProduct))
     const created = await postPublicOrder('manual-digest-store', {
       idempotencyKey: 'manual-digest-order',
-      customer: { name: 'Manual Customer', phone: '0167777777' },
+      customer: { name: 'Max', phone: '0167777777' },
       items: [{ productId: product, quantity: 2 }],
     })
     const { orderId } = await created.json<{ orderId: string }>()
     const northCreated = await postPublicOrder('manual-digest-store/north/north-store', {
       idempotencyKey: 'manual-digest-north-order',
-      customer: { name: 'North Customer', phone: '0167777778' },
+      customer: { name: 'Nia', phone: '0167777778' },
       items: [{ productId: northProduct, quantity: 1 }],
     })
     const { orderId: northOrderId } = await northCreated.json<{ orderId: string }>()
@@ -1026,7 +1026,7 @@ describe('tenant dashboard', () => {
     })
     const futureCreated = await postPublicOrder('manual-digest-store', {
       idempotencyKey: 'manual-digest-future-order',
-      customer: { name: 'Future Customer', phone: '0167777779' },
+      customer: { name: 'Fay', phone: '0167777779' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId: futureOrderId } = await futureCreated.json<{ orderId: string }>()
@@ -1078,7 +1078,7 @@ describe('tenant dashboard', () => {
     const product = await createProduct(tenant, { priceSen: 1250 })
     const created = await postPublicOrder('download-digest-store', {
       idempotencyKey: 'download-digest-order',
-      customer: { name: 'Download Customer', phone: '0169999999' },
+      customer: { name: 'Don', phone: '0169999999' },
       items: [{ productId: product, quantity: 2 }],
     })
     const { orderId } = await created.json<{ orderId: string }>()
@@ -1137,7 +1137,7 @@ describe('tenant dashboard', () => {
     const product = await createProduct(tenant, { priceSen: 900 })
     await postPublicOrder('unconfigured-digest-store', {
       idempotencyKey: 'unconfigured-digest-order',
-      customer: { name: 'Unconfigured Customer', phone: '0168888888' },
+      customer: { name: 'Uma', phone: '0168888888' },
       items: [{ productId: product, quantity: 1 }],
     })
     const user = await createUser('unconfigured-digest-admin@example.com')
@@ -1163,13 +1163,13 @@ describe('tenant dashboard', () => {
     const product = await createProduct(tenant, { priceSen: 500 })
     const created = await postPublicOrder('unconfigured-scheduled-store', {
       idempotencyKey: 'unconfigured-scheduled-order',
-      customer: { name: 'Unconfigured Scheduled Customer', phone: '0169999999' },
+      customer: { name: 'Sue', phone: '0169999999' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await created.json<{ orderId: string }>()
     const futureCreated = await postPublicOrder('unconfigured-scheduled-store', {
       idempotencyKey: 'unconfigured-scheduled-future-order',
-      customer: { name: 'Future Scheduled Customer', phone: '0169999998' },
+      customer: { name: 'Flo', phone: '0169999998' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId: futureOrderId } = await futureCreated.json<{ orderId: string }>()
@@ -1204,7 +1204,7 @@ describe('tenant dashboard', () => {
     const product = await createProduct(tenant, { priceSen: 500 })
     const created = await postPublicOrder('dashboard-notification-error', {
       idempotencyKey: 'dashboard-notification-error-order',
-      customer: { name: 'Notification Error Customer', phone: '0161111111' },
+      customer: { name: 'Nat', phone: '0161111111' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await created.json<{ orderId: string }>()

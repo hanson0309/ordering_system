@@ -146,7 +146,6 @@ export function getProducts(storePath: string) {
 export interface SubmitOrderInput {
   idempotencyKey: string
   customer: { name: string; phone: string }
-  remark?: string
   items: { productId: string; quantity: number; serviceDate?: string; options?: AddonSelection }[]
 }
 

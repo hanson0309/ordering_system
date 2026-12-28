@@ -19,7 +19,7 @@ describe('payment QR and receipt uploads', () => {
     const [location] = await db().select().from(branches).where(eq(branches.tenantId, tenant)).limit(1)
     const created = await postPublicOrder(`receipt-retention-defaults/${location.slug}`, {
       idempotencyKey: 'receipt-retention-default-order',
-      customer: { name: 'Retention Customer', phone: '0187777777' },
+      customer: { name: 'Ren', phone: '0187777777' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await created.json<{ orderId: string }>()
@@ -85,7 +85,7 @@ describe('payment QR and receipt uploads', () => {
     const [location] = await db().select().from(branches).where(eq(branches.tenantId, tenant)).limit(1)
     const orderResponse = await postPublicOrder(`receipt-store/${location.slug}`, {
       idempotencyKey: 'receipt-order-1',
-      customer: { name: 'Receipt Customer', phone: '0188888888' },
+      customer: { name: 'Ray', phone: '0188888888' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await orderResponse.json<{ orderId: string }>()
@@ -135,7 +135,7 @@ describe('payment QR and receipt uploads', () => {
     const [location] = await db().select().from(branches).where(eq(branches.tenantId, tenant)).limit(1)
     const orderResponse = await postPublicOrder(`receipt-validation/${location.slug}`, {
       idempotencyKey: 'receipt-validation-order',
-      customer: { name: 'Validation Customer', phone: '0189999999' },
+      customer: { name: 'Val', phone: '0189999999' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await orderResponse.json<{ orderId: string }>()
@@ -154,7 +154,7 @@ describe('payment QR and receipt uploads', () => {
     const [location] = await db().select().from(branches).where(eq(branches.tenantId, tenant)).limit(1)
     const created = await postPublicOrder(`receipt-cleanup/${location.slug}`, {
       idempotencyKey: 'receipt-cleanup-order',
-      customer: { name: 'Cleanup Customer', phone: '0176666666' },
+      customer: { name: 'Cia', phone: '0176666666' },
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await created.json<{ orderId: string }>()
@@ -219,7 +219,7 @@ describe('payment QR and receipt uploads', () => {
       const [location] = await db().select().from(branches).where(eq(branches.tenantId, fixture.tenant)).limit(1)
       const created = await postPublicOrder(`${fixture.slug}/${location.slug}`, {
         idempotencyKey: `${fixture.slug}-order`,
-        customer: { name: 'Retention Customer', phone: `01${fixture.tenant.slice(-8)}` },
+        customer: { name: 'Ren', phone: `01${fixture.tenant.slice(-8)}` },
         items: [{ productId: product, quantity: 1 }],
       })
       const { orderId } = await created.json<{ orderId: string }>()

@@ -96,7 +96,7 @@ describe('public storefront isolation', () => {
 
     const res = await postPublicOrder('ne-store-3', {
       idempotencyKey: 'cross-tenant-attempt-1',
-      customer: { name: 'Attacker', phone: '0123456789' },
+      customer: { name: 'Eve', phone: '0123456789' },
       items: [{ productId: upmProductId, quantity: 1 }],
     })
 

@@ -264,7 +264,7 @@ describe('scheduled meal pricing', () => {
       items: [{ productId, quantity: 1, serviceDate: today }],
     }, branch.id, new Date())).rejects.toThrow('order_cutoff_passed')
     const lateResponse = await postPublicOrder('visible-closed-meal', {
-      idempotencyKey: newId('late-order'), customer: { name: 'Late customer', phone: '0180000005' },
+      idempotencyKey: newId('late-order'), customer: { name: 'Leo', phone: '0180000005' },
       items: [{ productId, quantity: 1, serviceDate: today }],
     })
     expect(lateResponse.status).toBe(400)

@@ -168,7 +168,10 @@ export async function createOrder(
   const [existingCustomer] = await db
     .select()
     .from(customers)
-    .where(scoped(customers, tenantId, eq(customers.phone, input.customer.phone)))
+    .where(scoped(customers, tenantId, and(
+      eq(customers.phone, input.customer.phone),
+      eq(customers.name, input.customer.name),
+    )))
     .limit(1)
 
   const customerId = existingCustomer?.id ?? newId('cust')

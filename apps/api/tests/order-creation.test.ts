@@ -1,17 +1,53 @@
 import { describe, it, expect } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { orders, orderItems, notificationJobs, products } from '../src/db/schema'
+import { customers, orders, orderItems, notificationJobs, products } from '../src/db/schema'
 import { scoped } from '../src/repositories/scoped'
-import { db, createTenant, createProduct, postPublicOrder } from './helpers'
+import { db, createCustomer, createOrder, createTenant, createProduct, postPublicOrder } from './helpers'
 
 describe('public order creation', () => {
+  it('rejects empty names, more than three letters and non-English characters', async () => {
+    const tenant = await createTenant('NE', 'order-name-invalid')
+    const productId = await createProduct(tenant)
+    for (const name of ['', 'Alex', 'A2', 'A B', 'A-B', '林', 'É']) {
+      const res = await postPublicOrder('order-name-invalid', {
+        idempotencyKey: `invalid-name-${name}`,
+        customer: { name, phone: '0123456789' },
+        items: [{ productId, quantity: 1 }],
+      })
+      expect(res.status, name).toBe(400)
+      expect(await res.json()).toEqual({ error: 'invalid_input' })
+    }
+  })
+
+  it('keeps the name entered for each order even when a phone number is reused', async () => {
+    const tenant = await createTenant('NE', 'order-name-returning')
+    const productId = await createProduct(tenant)
+    const previous = await createCustomer(tenant, 'Alex Tan')
+    const previousOrder = await createOrder(tenant, previous, 'OLD-1')
+    const expected: Record<string, string> = { [previousOrder]: 'Alex Tan' }
+    for (const name of ['A', 'Li', 'Tan']) {
+      const res = await postPublicOrder('order-name-returning', {
+        idempotencyKey: `returning-${name}`,
+        customer: { name, phone: '0123456789' },
+        items: [{ productId, quantity: 1 }],
+      })
+      expect(res.status).toBe(201)
+      const { orderId } = await res.json<{ orderId: string }>()
+      expected[orderId] = name
+    }
+    const rows = await db().select({ id: orders.id, name: customers.name })
+      .from(orders).innerJoin(customers, eq(orders.customerId, customers.id))
+      .where(scoped(orders, tenant))
+    expect(Object.fromEntries(rows.map(({ id, name }) => [id, name]))).toEqual(expected)
+  })
+
   it('computes totalSen from server-side product prices, ignoring any client-submitted price', async () => {
     const tenant = await createTenant('NE', 'order-test-1')
     const productId = await createProduct(tenant, { name: 'Widget', priceSen: 1500 })
 
     const res = await postPublicOrder('order-test-1', {
       idempotencyKey: 'order-1',
-      customer: { name: 'Alice', phone: '0111111111' },
+      customer: { name: 'Ali', phone: '0111111111' },
       // A client-submitted price field, if present, must be ignored entirely.
       items: [{ productId, quantity: 3, price: 1 }],
     })
@@ -52,7 +88,7 @@ describe('public order creation', () => {
 
     const res = await postPublicOrder('order-test-7', {
       idempotencyKey: 'order-7',
-      customer: { name: 'Frank', phone: '0177777777' },
+      customer: { name: 'Fay', phone: '0177777777' },
       items: [{ productId, quantity: 2 }],
     })
     const body = await res.json<{ orderId: string }>()
@@ -74,7 +110,7 @@ describe('public order creation', () => {
 
     const res = await postPublicOrder('order-test-remark', {
       idempotencyKey: 'order-remark-1',
-      customer: { name: 'Remark Customer', phone: '0178888888' },
+      customer: { name: 'Rem', phone: '0178888888' },
       remark: 'Please leave at the front desk',
       items: [{ productId, quantity: 1 }],
     })
@@ -103,7 +139,7 @@ describe('public order creation', () => {
 
     const res = await postPublicOrder('order-test-addons', {
       idempotencyKey: 'order-addons-1',
-      customer: { name: 'Addon Customer', phone: '0179999999' },
+      customer: { name: 'Ada', phone: '0179999999' },
       items: [{ productId, quantity: 2, options: { toppings: { egg: 2 } } }],
     })
 
@@ -137,7 +173,7 @@ describe('public order creation', () => {
 
     const res = await postPublicOrder('order-test-addons-invalid', {
       idempotencyKey: 'order-addons-invalid-1',
-      customer: { name: 'Invalid Addon Customer', phone: '0178888888' },
+      customer: { name: 'Ian', phone: '0178888888' },
       items: [{ productId, quantity: 1, options: { sauce: {} } }],
     })
 
@@ -165,7 +201,7 @@ describe('public order creation', () => {
 
     const res = await postPublicOrder('order-test-addon-combos', {
       idempotencyKey: 'order-addon-combos-1',
-      customer: { name: 'Combo Customer', phone: '0177777778' },
+      customer: { name: 'Cam', phone: '0177777778' },
       items: [
         { productId, quantity: 1, options: { toppings: { egg: 1 } } },
         { productId, quantity: 1, options: { toppings: { tofu: 1 } } },
@@ -186,7 +222,7 @@ describe('public order creation', () => {
 
     const res = await postPublicOrder('order-test-3', {
       idempotencyKey: 'order-3',
-      customer: { name: 'Carl', phone: '0133333333' },
+      customer: { name: 'Cal', phone: '0133333333' },
       items: [{ productId, quantity: 1 }],
     })
 
@@ -199,7 +235,7 @@ describe('public order creation', () => {
 
     const res = await postPublicOrder('order-test-4', {
       idempotencyKey: 'order-4',
-      customer: { name: 'Dana', phone: '0144444444' },
+      customer: { name: 'Dan', phone: '0144444444' },
       items: [{ productId, quantity: 1 }],
     })
 
