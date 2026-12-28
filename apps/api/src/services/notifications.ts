@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm'
 import { createDb, type Db } from '../db/client'
 import { accountWhatsappSettings, branches, customers, notificationJobs, orderItems, orders, regions, tenantSettings, tenants } from '../db/schema'
 import { loadOrderPdfFont, renderOrderListPdf } from './order-pdf'
@@ -93,32 +93,71 @@ function isDue(sendTime: string | null, currentTime: string) {
   return Boolean(sendTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(sendTime) && sendTime <= currentTime)
 }
 
+function preparationDate() {
+  return sql<string>`coalesce(${orderItems.preparationDateSnapshot}, ${orderItems.serviceDateSnapshot}, date(${orders.createdAt}, 'unixepoch', '+8 hours'))`
+}
+
+async function loadOrderListRows(db: Db, tenantId: string, date: string, regionId?: string, pendingOnly = false) {
+  const rows = await db.select({
+    id: orders.id, orderNumber: orders.orderNumber, createdAt: orders.createdAt,
+    customerName: customers.name, customerPhone: customers.phone, remark: orders.remark,
+    totalSen: orders.totalSen, regionName: regions.name, branchName: branches.name,
+    item: {
+      productNameSnapshot: orderItems.productNameSnapshot,
+      quantity: orderItems.quantity,
+      optionsSnapshot: orderItems.optionsSnapshot,
+    },
+  }).from(orderItems)
+    .innerJoin(orders, and(eq(orders.id, orderItems.orderId), eq(orders.tenantId, tenantId)))
+    .innerJoin(customers, and(eq(customers.id, orders.customerId), eq(customers.tenantId, tenantId)))
+    .leftJoin(branches, and(eq(branches.id, orders.branchId), eq(branches.tenantId, tenantId)))
+    .leftJoin(regions, and(eq(regions.id, branches.regionId), eq(regions.tenantId, tenantId)))
+    .leftJoin(notificationJobs, and(eq(notificationJobs.orderId, orders.id), eq(notificationJobs.tenantId, tenantId)))
+    .where(and(
+      eq(orderItems.tenantId, tenantId), ne(orders.status, 'cancelled'),
+      eq(preparationDate(), date),
+      regionId ? eq(branches.regionId, regionId) : undefined,
+      pendingOnly ? or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled')) : undefined,
+      pendingOnly ? sql`(${notificationJobs.lastAttemptAt} is null or date(${notificationJobs.lastAttemptAt}, 'unixepoch', '+8 hours') <> ${date})` : undefined,
+    ))
+    .orderBy(asc(orders.createdAt), asc(orders.id), asc(orderItems.id))
+  const byOrder = new Map<string, Omit<(typeof rows)[number], 'item'> & { items: Array<(typeof rows)[number]['item']> }>()
+  for (const { item, ...row } of rows) {
+    const existing = byOrder.get(row.id)
+    if (existing) existing.items.push(item)
+    else byOrder.set(row.id, { ...row, items: [item] })
+  }
+  return [...byOrder.values()]
+}
+
 async function sendTenantOrderList(env: Env, db: Db, setting: { tenantId: string; accountUserId: string | null; organizationName: string; sendTime: string | null; lastSentDate: string | null }, now: Date, force = false, regionId?: string) {
   const parts = malaysiaDateParts(now)
   if (!force && (!isDue(setting.sendTime, parts.time) || setting.lastSentDate === parts.date)) return 0
-  const regionPredicate = regionId
-    ? inArray(orders.branchId, db.select({ id: branches.id }).from(branches).where(and(eq(branches.tenantId, setting.tenantId), eq(branches.regionId, regionId))))
-    : undefined
-  const rows = await db.select({ id: orders.id, orderNumber: orders.orderNumber, createdAt: orders.createdAt, customerName: customers.name, customerPhone: customers.phone, remark: orders.remark, totalSen: orders.totalSen, regionName: regions.name, branchName: branches.name }).from(orders).innerJoin(customers, and(eq(customers.id, orders.customerId), eq(customers.tenantId, setting.tenantId))).leftJoin(branches, and(eq(branches.id, orders.branchId), eq(branches.tenantId, setting.tenantId))).leftJoin(regions, and(eq(regions.id, branches.regionId), eq(regions.tenantId, setting.tenantId))).innerJoin(notificationJobs, and(eq(notificationJobs.orderId, orders.id), eq(notificationJobs.tenantId, setting.tenantId))).where(and(eq(orders.tenantId, setting.tenantId), regionPredicate, or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled')))).orderBy(asc(orders.createdAt))
+  const rows = await loadOrderListRows(db, setting.tenantId, parts.date, regionId, true)
   if (rows.length === 0) {
     if (!force) await db.update(tenantSettings).set({ orderListLastSentDate: parts.date, updatedAt: new Date() }).where(eq(tenantSettings.tenantId, setting.tenantId))
     return 0
   }
   const orderIds = rows.map((row) => row.id)
-  const items = await db.select({ orderId: orderItems.orderId, productNameSnapshot: orderItems.productNameSnapshot, quantity: orderItems.quantity, optionsSnapshot: orderItems.optionsSnapshot }).from(orderItems).where(and(eq(orderItems.tenantId, setting.tenantId), inArray(orderItems.orderId, orderIds))).orderBy(asc(orderItems.id))
-  const itemsByOrder = new Map<string, Array<{ productNameSnapshot: string; quantity: number; optionsSnapshot: typeof orderItems.$inferSelect.optionsSnapshot }>>()
-  for (const item of items) itemsByOrder.set(item.orderId, [...(itemsByOrder.get(item.orderId) ?? []), item])
   const fontBytes = await loadOrderPdfFont(env.DOCS_BUCKET)
-  const pdf = await renderOrderListPdf({ organizationName: setting.organizationName, businessDate: parts.date, orders: rows.map((row) => ({ ...row, items: itemsByOrder.get(row.id) ?? [] })) }, { fontBytes })
+  const pdf = await renderOrderListPdf({ organizationName: setting.organizationName, businessDate: parts.date, orders: rows }, { fontBytes })
   const whatsapp = await getWhatsappCredentials(env, db, setting.accountUserId)
   await sendDocument({ ...whatsapp, pdf, filename: `order-list-${parts.date}.pdf` })
-  const jobsUpdate = db.update(notificationJobs).set({ status: 'sent', lastAttemptAt: new Date(), nextRetryAt: null, errorCategory: null }).where(and(eq(notificationJobs.tenantId, setting.tenantId), inArray(notificationJobs.orderId, orderIds), or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled'))))
+  const futureItems = await db.select({ orderId: orderItems.orderId }).from(orderItems)
+    .innerJoin(orders, and(eq(orders.id, orderItems.orderId), eq(orders.tenantId, setting.tenantId)))
+    .where(and(eq(orderItems.tenantId, setting.tenantId), inArray(orderItems.orderId, orderIds), gt(preparationDate(), parts.date)))
+  const futureOrderIds = new Set(futureItems.map((item) => item.orderId))
+  const finishedIds = orderIds.filter((id) => !futureOrderIds.has(id))
+  const jobPredicate = and(eq(notificationJobs.tenantId, setting.tenantId), inArray(notificationJobs.orderId, orderIds), or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled')))
+  const jobsUpdate = db.update(notificationJobs).set({ lastAttemptAt: new Date(), nextRetryAt: null, errorCategory: null }).where(jobPredicate)
+  const finishedUpdate = finishedIds.length ? db.update(notificationJobs).set({ status: 'sent' }).where(and(eq(notificationJobs.tenantId, setting.tenantId), inArray(notificationJobs.orderId, finishedIds))) : null
   if (force) {
-    await db.batch([jobsUpdate])
+    await db.batch(finishedUpdate ? [jobsUpdate, finishedUpdate] : [jobsUpdate])
   } else {
     await db.batch([
       db.update(tenantSettings).set({ orderListLastSentDate: parts.date, updatedAt: new Date() }).where(eq(tenantSettings.tenantId, setting.tenantId)),
       jobsUpdate,
+      ...(finishedUpdate ? [finishedUpdate] : []),
     ])
   }
   return rows.length
@@ -147,49 +186,15 @@ export async function renderPendingOrderList(env: Env, tenantId: string, regionI
   if (!tenant) return null
 
   const parts = malaysiaDateParts(now)
-  const regionPredicate = regionId
-    ? inArray(orders.branchId, db.select({ id: branches.id }).from(branches).where(and(eq(branches.tenantId, tenantId), eq(branches.regionId, regionId))))
-    : undefined
-  const rows = await db.select({
-    id: orders.id,
-    orderNumber: orders.orderNumber,
-    createdAt: orders.createdAt,
-    customerName: customers.name,
-    customerPhone: customers.phone,
-    remark: orders.remark,
-    totalSen: orders.totalSen,
-    regionName: regions.name,
-    branchName: branches.name,
-  }).from(orders)
-    .innerJoin(customers, and(eq(customers.id, orders.customerId), eq(customers.tenantId, tenantId)))
-    .leftJoin(branches, and(eq(branches.id, orders.branchId), eq(branches.tenantId, tenantId)))
-    .leftJoin(regions, and(eq(regions.id, branches.regionId), eq(regions.tenantId, tenantId)))
-    .innerJoin(notificationJobs, and(eq(notificationJobs.orderId, orders.id), eq(notificationJobs.tenantId, tenantId)))
-    .where(and(
-      eq(orders.tenantId, tenantId),
-      regionPredicate,
-      or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled')),
-    ))
-    .orderBy(asc(orders.createdAt))
+  const rows = await loadOrderListRows(db, tenantId, parts.date, regionId)
 
   if (rows.length === 0) return { pdf: null, orderCount: 0, filename: `order-list-${parts.date}.pdf` }
 
-  const orderIds = rows.map((row) => row.id)
-  const items = await db.select({
-    orderId: orderItems.orderId,
-    productNameSnapshot: orderItems.productNameSnapshot,
-    quantity: orderItems.quantity,
-    optionsSnapshot: orderItems.optionsSnapshot,
-  }).from(orderItems)
-    .where(and(eq(orderItems.tenantId, tenantId), inArray(orderItems.orderId, orderIds)))
-    .orderBy(asc(orderItems.id))
-  const itemsByOrder = new Map<string, Array<{ productNameSnapshot: string; quantity: number; optionsSnapshot: typeof orderItems.$inferSelect.optionsSnapshot }>>()
-  for (const item of items) itemsByOrder.set(item.orderId, [...(itemsByOrder.get(item.orderId) ?? []), item])
   const fontBytes = await loadOrderPdfFont(env.DOCS_BUCKET)
   const pdf = await renderOrderListPdf({
     organizationName: tenant.name,
     businessDate: parts.date,
-    orders: rows.map((row) => ({ ...row, items: itemsByOrder.get(row.id) ?? [] })),
+    orders: rows,
   }, { fontBytes })
   return { pdf, orderCount: rows.length, filename: `order-list-${parts.date}.pdf` }
 }
@@ -213,7 +218,10 @@ export async function processDueNotifications(env: Env, limit = 10) {
   for (const setting of settings) {
     try { await sendTenantOrderList(env, db, setting, new Date()) } catch (error) {
       if (error instanceof WhatsappError) {
-        await db.update(notificationJobs).set({ errorCategory: error.code }).where(and(eq(notificationJobs.tenantId, setting.tenantId), or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled'))))
+        const today = malaysiaDateParts().date
+        const affected = await loadOrderListRows(db, setting.tenantId, today, undefined, true)
+        if (affected.length) await db.update(notificationJobs).set({ errorCategory: error.code })
+          .where(and(eq(notificationJobs.tenantId, setting.tenantId), inArray(notificationJobs.orderId, affected.map((row) => row.id))))
       }
       console.error(error)
     }

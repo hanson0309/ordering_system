@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { accountWhatsappSettings, auditLogs, branches, categories, customers, notificationJobs, orderItems, orders, pricingRules, productImages, products, regions, scheduledMealPrices, tenantSettings, users } from '../src/db/schema'
 import { newId } from '../src/lib/id'
 import { chunkRowsForParameterLimit } from '../src/db/batching'
-import { processDueNotifications } from '../src/services/notifications'
+import { processDueNotifications, renderPendingOrderList } from '../src/services/notifications'
 import { getAnalyticsRange, getMalaysiaDayStart } from '../src/routes/dashboard'
 import type { Env } from '../src/types'
 import {
@@ -940,6 +940,23 @@ describe('tenant dashboard', () => {
       items: [{ productId: northProduct, quantity: 1 }],
     })
     const { orderId: northOrderId } = await northCreated.json<{ orderId: string }>()
+    const malaysiaDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit' })
+      .format(new Date())
+    const futureDate = new Date(`${malaysiaDate}T00:00:00Z`)
+    futureDate.setUTCDate(futureDate.getUTCDate() + 7)
+    const futureDateString = futureDate.toISOString().slice(0, 10)
+    await db().update(orderItems).set({ preparationDateSnapshot: malaysiaDate }).where(eq(orderItems.orderId, orderId))
+    await db().insert(orderItems).values({
+      id: newId('item'), tenantId: tenant, orderId, productNameSnapshot: 'Future meal',
+      unitPriceSenSnapshot: 1200, quantity: 9, preparationDateSnapshot: futureDateString,
+    })
+    const futureCreated = await postPublicOrder('manual-digest-store', {
+      idempotencyKey: 'manual-digest-future-order',
+      customer: { name: 'Future Customer', phone: '0167777779' },
+      items: [{ productId: product, quantity: 1 }],
+    })
+    const { orderId: futureOrderId } = await futureCreated.json<{ orderId: string }>()
+    await db().update(orderItems).set({ preparationDateSnapshot: futureDateString }).where(eq(orderItems.orderId, futureOrderId))
     await db().insert(tenantSettings).values({ tenantId: tenant, orderListSendTime: '23:00', orderListLastSentDate: '2099-01-01' })
     await addMembership(user, tenant, 'admin')
     const cookie = await loginAndGetCookie('manual-digest-admin@example.com')
@@ -962,10 +979,14 @@ describe('tenant dashboard', () => {
     expect((sentFile.get('file') as File).name).toMatch(/^order-list-.+\.pdf$/)
     const [job] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId)).limit(1)
     const [northJob] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, northOrderId)).limit(1)
+    const [futureJob] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, futureOrderId)).limit(1)
     const [order] = await db().select().from(orders).where(eq(orders.id, orderId)).limit(1)
     const [settings] = await db().select().from(tenantSettings).where(eq(tenantSettings.tenantId, tenant)).limit(1)
-    expect(job.status).toBe('sent')
+    expect(job.status).toBe('pending')
+    expect(job.lastAttemptAt).not.toBeNull()
     expect(northJob.status).toBe('pending')
+    expect(futureJob.status).toBe('pending')
+    expect(futureJob.lastAttemptAt).toBeNull()
     expect(order.status).toBe('pending')
     expect(settings.orderListLastSentDate).toBe('2099-01-01')
 
@@ -999,6 +1020,42 @@ describe('tenant dashboard', () => {
     expect(response.headers.get('content-type')).toBe('application/pdf')
     expect(new TextDecoder().decode((await response.arrayBuffer()).slice(0, 5))).toBe('%PDF-')
     expect(await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId))).toEqual(before)
+  })
+
+  it('limits the dispatch PDF to items prepared on its Malaysia date, including already notified orders', async () => {
+    const tenant = await createTenant('Date Dispatch Store', 'date-dispatch-store')
+    const customerId = await createCustomer(tenant, 'Date Customer')
+    const regionId = `region_default_${tenant}`
+    const [branch] = await db().select({ id: branches.id }).from(branches).where(eq(branches.tenantId, tenant)).limit(1)
+    const todayOrderId = newId('order')
+    const futureOrderId = newId('order')
+    const anotherFutureOrderId = newId('order')
+    const mixedOrderId = newId('order')
+    await db().insert(orders).values([
+      { id: todayOrderId, tenantId: tenant, branchId: branch.id, customerId, orderNumber: 'DATE-TODAY', totalSen: 1000, idempotencyKey: newId('idem') },
+      { id: futureOrderId, tenantId: tenant, branchId: branch.id, customerId, orderNumber: 'DATE-FUTURE', totalSen: 1000, idempotencyKey: newId('idem') },
+      { id: anotherFutureOrderId, tenantId: tenant, branchId: branch.id, customerId, orderNumber: 'DATE-FUTURE-2', totalSen: 1000, idempotencyKey: newId('idem') },
+      { id: mixedOrderId, tenantId: tenant, branchId: branch.id, customerId, orderNumber: 'DATE-MIXED', totalSen: 2000, idempotencyKey: newId('idem') },
+    ])
+    await db().insert(orderItems).values([
+      { id: newId('item'), tenantId: tenant, orderId: todayOrderId, productNameSnapshot: 'Today', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2026-12-28' },
+      { id: newId('item'), tenantId: tenant, orderId: futureOrderId, productNameSnapshot: 'Future', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2027-01-04' },
+      { id: newId('item'), tenantId: tenant, orderId: anotherFutureOrderId, productNameSnapshot: 'Another future', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2027-01-04' },
+      { id: newId('item'), tenantId: tenant, orderId: mixedOrderId, productNameSnapshot: 'Today in mixed', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2026-12-28' },
+      { id: newId('item'), tenantId: tenant, orderId: mixedOrderId, productNameSnapshot: 'Future in mixed', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2027-01-04' },
+    ])
+    await db().insert(notificationJobs).values([
+      { id: newId('job'), tenantId: tenant, orderId: todayOrderId, idempotencyKey: newId('notify'), status: 'sent' },
+      { id: newId('job'), tenantId: tenant, orderId: futureOrderId, idempotencyKey: newId('notify') },
+      { id: newId('job'), tenantId: tenant, orderId: anotherFutureOrderId, idempotencyKey: newId('notify') },
+      { id: newId('job'), tenantId: tenant, orderId: mixedOrderId, idempotencyKey: newId('notify') },
+    ])
+
+    const result = await renderPendingOrderList(env as unknown as Env, tenant, regionId, new Date('2026-12-28T04:00:00Z'))
+    expect(result).toMatchObject({ orderCount: 2, filename: 'order-list-2026-12-28.pdf' })
+    expect(result?.pdf).toBeTruthy()
+    const future = await renderPendingOrderList(env as unknown as Env, tenant, regionId, new Date('2027-01-04T04:00:00Z'))
+    expect(future).toMatchObject({ orderCount: 3, filename: 'order-list-2027-01-04.pdf' })
   })
 
   it('reports missing WhatsApp configuration when an admin manually sends the order list', async () => {
@@ -1036,6 +1093,13 @@ describe('tenant dashboard', () => {
       items: [{ productId: product, quantity: 1 }],
     })
     const { orderId } = await created.json<{ orderId: string }>()
+    const futureCreated = await postPublicOrder('unconfigured-scheduled-store', {
+      idempotencyKey: 'unconfigured-scheduled-future-order',
+      customer: { name: 'Future Scheduled Customer', phone: '0169999998' },
+      items: [{ productId: product, quantity: 1 }],
+    })
+    const { orderId: futureOrderId } = await futureCreated.json<{ orderId: string }>()
+    await db().update(orderItems).set({ preparationDateSnapshot: '2099-01-01' }).where(eq(orderItems.orderId, futureOrderId))
     await db().insert(tenantSettings).values({ tenantId: tenant, orderListSendTime: '00:00' })
     const testEnv = env as unknown as { TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string }
     const previousToken = testEnv.TELEGRAM_BOT_TOKEN
@@ -1047,8 +1111,10 @@ describe('tenant dashboard', () => {
     try {
       await processDueNotifications(env as unknown as Env, 1000)
       const [job] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId)).limit(1)
+      const [futureJob] = await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, futureOrderId)).limit(1)
       expect(job.status).toBe('pending')
       expect(job.errorCategory).toBe('whatsapp_not_configured')
+      expect(futureJob.errorCategory).toBeNull()
       expect(fetchSpy.mock.calls.every(([, init]) => !JSON.stringify(init?.headers).includes('legacy-global-token'))).toBe(true)
     } finally {
       fetchSpy.mockRestore()
