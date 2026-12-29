@@ -85,7 +85,7 @@ export default function StorePage() {
       <header className="border-b border-slate-200/80 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div className="min-w-0"><Link to={changeStoreUrl} className="text-[11px] font-semibold uppercase text-amber-700 hover:underline">{language === 'zh' ? '更换店铺' : 'Change store'}</Link><h1 className="truncate text-xl font-semibold sm:text-2xl">{store.name}</h1></div>
-          <div className="flex shrink-0 items-center gap-2"><LanguageToggle /><Link to={`${storeUrlBase}/cart${location.search}`} className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition ${theme.button}`}>{t('Shopping cart')}<span className="inline-flex min-w-5 items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 text-xs font-bold text-slate-950">{totalItems}</span></Link></div>
+          <div className="flex shrink-0 items-center gap-2">{slug && regionSlug && <Link to={`/${slug}/orders?region=${encodeURIComponent(regionSlug)}`} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700">{language === 'zh' ? '我的订单' : 'My orders'}</Link>}<LanguageToggle /><Link to={`${storeUrlBase}/cart${location.search}`} className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition ${theme.button}`}>{t('Shopping cart')}<span className="inline-flex min-w-5 items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 text-xs font-bold text-slate-950">{totalItems}</span></Link></div>
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6 pb-28 sm:px-6 sm:py-10 lg:pb-12">

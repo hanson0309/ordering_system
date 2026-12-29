@@ -7,6 +7,7 @@ describe('Pages public menu paths', () => {
     expect(allowedPublicPath.test('/upmstore/menu/pj/kk')).toBe(true)
     expect(allowedPublicPath.test('/upmstore/menu/pj/kk/cart')).toBe(true)
     expect(allowedPublicPath.test('/upmstore/menu/pj/kk/order/order-123')).toBe(true)
+    expect(allowedPublicPath.test('/upmstore/orders')).toBe(true)
     expect(allowedPublicPath.test('/upmstore/menu/pj/kk/unknown')).toBe(false)
   })
 

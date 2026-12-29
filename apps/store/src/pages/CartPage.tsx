@@ -7,6 +7,7 @@ import { ApiError, formatSen, getStore, submitOrder, type StoreInfo } from '../l
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { getPublicStorePath, getStoreUrlBase } from '../lib/storePath'
 import { addonSelectionTotal, getSelectedAddonCounts } from '../lib/addons'
+import { saveOrderHistory } from '../lib/orderHistory'
 function newIdempotencyKey(): string { return crypto.randomUUID() }
 
 type CartOrderDetailsProps = Pick<ReturnType<typeof useCart>, 'lines' | 'setQuantity' | 'removeItem' | 'subtotalSen' | 'deliveryFeeSen' | 'pricingRuleName' | 'totalSen'> & {
@@ -74,6 +75,7 @@ export default function CartPage() {
         customer: { name, phone: phone.trim() },
         items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity, serviceDate: line.product.serviceDate ?? undefined, options: line.options })),
       }, receipt!)
+      if (slug && regionSlug && locationSlug) saveOrderHistory(slug, order, { regionSlug, locationSlug })
       clear(); navigate(`${storeUrlBase}/order/${order.orderId}${location.search}`, { state: order })
     } catch (err) {
       const cutoff = err instanceof ApiError && err.cutoffAt ? new Intl.DateTimeFormat(language === 'zh' ? 'zh-MY' : 'en-MY', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(err.cutoffAt)) : null

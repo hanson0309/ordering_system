@@ -56,6 +56,7 @@ export default function RegionPage() {
     <header className="border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-5">
         <div className="min-w-0"><p className="text-sm text-slate-500">{region?.tenantName}</p><h1 className="truncate text-xl font-semibold">{region?.name ?? (status === 'loading' ? '...' : '')}</h1></div>
+        {slug && regionSlug && <Link to={`/${slug}/orders?region=${encodeURIComponent(regionSlug)}`} className="ml-auto rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700">{language === 'zh' ? '我的订单' : 'My orders'}</Link>}
         <LanguageToggle />
       </div>
     </header>
