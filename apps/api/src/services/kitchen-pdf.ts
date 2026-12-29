@@ -66,7 +66,7 @@ export async function renderKitchenPdf(
       const scope = report.organizationName + ' / ' + (report.regionName ?? text('全部区域', 'All regions', 'Semua kawasan')) + ' / ' + (report.branchName ?? text('全部店铺', 'All stores', 'Semua kedai'))
       for (const label of wrap(report.filters.date + ' | ' + scope + ' | ' + view.orderCount + text(' 张订单', ' orders', ' pesanan') + (continued ? text(' | 续页', ' | continued', ' | sambungan') : ''), width - margin * 2, 8.4)) { draw(label, margin, y, 8.4); y -= 12 }
       const metrics = [
-        ['rice_large', text('大饭', 'Large rice', 'Nasi besar')], ['rice_small', text('小饭', 'Small rice', 'Nasi kecil')],
+        ['rice_large', text('加大饭', 'Large rice (extra)', 'Nasi besar (tambah)')], ['rice_small', text('加小饭', 'Small rice (extra)', 'Nasi kecil (tambah)')],
         ['extra_meat', text('加肉', 'Extra meat', 'Daging tambahan')], ['extra_vegetable', text('加菜', 'Extra veg', 'Sayur tambahan')],
         ['meat_box', text('肉盒', 'Meat boxes', 'Kotak daging')], ['vegetable_box', text('菜盒', 'Veg boxes', 'Kotak sayur')], ['tofu_box', text('豆腐盒', 'Tofu boxes', 'Kotak tauhu')],
       ].map(([key, label]) => label + ': ' + (view.rows.find((row) => row.key === key)?.total ?? 0)).join('     |     ')

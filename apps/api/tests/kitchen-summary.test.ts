@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { PDFDocument, PDFPage } from 'pdf-lib'
 import { eq } from 'drizzle-orm'
 import { branches, notificationJobs, orderItems, orders, products } from '../src/db/schema'
-import { getKitchenReport, isKitchenDate, summarizeKitchenLines } from '../src/services/kitchen-summary'
+import { getKitchenReport, isKitchenDate, resolveAddonKitchenCategory, summarizeKitchenLines } from '../src/services/kitchen-summary'
 import { createOrder as placeOrder } from '../src/services/orders'
 import { newId } from '../src/lib/id'
 import { validateAddonSelection } from '../src/services/addons'
@@ -22,9 +22,35 @@ function line(overrides: Partial<KitchenLine> = {}): KitchenLine {
 describe('kitchen quantity rules', () => {
   it('provides Malay labels for kitchen reports', () => {
     expect(kitchenLabels.meal.ms).toBe('Kotak makanan')
+    expect(kitchenLabels.rice_large.ms).toBe('Nasi besar (tambah)')
+    expect(kitchenLabels.rice_small.ms).toBe('Nasi kecil (tambah)')
     expect(kitchenLabels.extra_meat.ms).toBe('Daging tambahan')
     expect(kitchenLabels.drink.ms).toBe('Minuman')
     expect(kitchenIssueLabels.unclassified_addon.ms).toBe('Tambahan belum dikelaskan')
+  })
+
+  it('maps every legacy add-on name to the kitchen section used by current menus', () => {
+    const cases: Array<[string, string, ReturnType<typeof resolveAddonKitchenCategory>]> = [
+      ['+ Rice', 'Extras', 'rice_small'],
+      ['+ Rice (extra)', 'Extras', 'rice_large'],
+      ['+ Local Vegetable', 'Extras', 'extra_vegetable'],
+      ['+ Meat', 'Extras', 'extra_meat'],
+      ['+ Kuah', 'Extras', 'other'],
+      ['- Rice', 'Extras', 'other'],
+      ['x Capsicum', 'Extras', 'other'],
+      ['x Purple Cabbage', 'Extras', 'other'],
+      ['Orange juice', 'Extras', 'drink'],
+      ['Apple juice', 'Extras', 'drink'],
+      ['100 plus', 'Extras', 'drink'],
+      ['Coca-Cola', 'Extras', 'drink'],
+      ['Unknown add-on', 'Extras', null],
+    ]
+
+    for (const [name, groupName, expected] of cases) {
+      expect(resolveAddonKitchenCategory(name, groupName, null), name).toBe(expected)
+    }
+    expect(resolveAddonKitchenCategory('Anything', 'Drinks (max 1)', null)).toBe('drink')
+    expect(resolveAddonKitchenCategory('+ Rice', 'Extras', 'other')).toBe('other')
   })
 
   it('counts meal portions separately from rice sizes, boxes and drinks, preserving unknowns', () => {
@@ -215,10 +241,12 @@ describe('kitchen report and snapshots', () => {
     const report: KitchenReport = { revision: 'a'.repeat(64), organizationName: 'Kitchen test', regionName: 'Main', branchName: null, filters: { date, period: 'all' }, generatedAt: `${date}T00:00:00Z`, orderCount: 3, issueCount: 1, rows: summarizeKitchenLines(lines), lines }
     const drawSpy = vi.spyOn(PDFPage.prototype, 'drawText')
     try {
-      const document = await PDFDocument.load(await renderKitchenPdf(report))
+      const document = await PDFDocument.load(await renderKitchenPdf(report, undefined, 'ms'))
       expect(document.getPageCount()).toBe(3)
       const drawnText = drawSpy.mock.calls.map(([text]) => text).join(' ')
       expect(drawnText).toContain('Jes')
+      expect(drawnText).toContain('Nasi besar (tambah)')
+      expect(drawnText).toContain('Nasi kecil (tambah)')
       expect(drawnText).not.toContain('ORD-MY8O47SR-S0DO')
       expect(drawnText).not.toContain('No onion')
       expect(drawnText).not.toContain('Call on arrival')
@@ -230,7 +258,8 @@ describe('kitchen report and snapshots', () => {
   it('uses saved prices for free/paid totals and keeps named stores and orders distinct', () => {
     const view = prepareKitchenPrintPeriod([
       line({ branchId: 'a', addons: [
-        { name: 'Rice', groupName: 'Rice', category: 'rice_large', quantity: 3, unitPriceSen: 0 },
+        { name: 'Nasi besar (tambah)', groupName: 'Rice', category: 'rice_large', quantity: 3, unitPriceSen: 200 },
+        { name: 'Nasi kecil (tambah)', groupName: 'Rice', category: 'rice_small', quantity: 3, unitPriceSen: 0 },
         { name: 'Meat', groupName: 'Extras', category: 'extra_meat', quantity: 6, unitPriceSen: 200 },
         { name: 'Legacy', groupName: 'Extras', category: null, quantity: 1 },
       ] }),
@@ -239,8 +268,12 @@ describe('kitchen report and snapshots', () => {
     ])
     expect(view.mealCount).toBe(6)
     expect(view.orderCount).toBe(2)
-    expect(view.panels[0]).toEqual([expect.objectContaining({ name: 'Rice', quantity: 3, unitPriceSen: 0 })])
-    expect(view.panels[1]).toEqual([expect.objectContaining({ name: 'Meat', quantity: 6, unitPriceSen: 200 }), expect.objectContaining({ name: 'Meat', quantity: 1, unitPriceSen: 300 })])
+    expect(view.panels[0]).toEqual([expect.objectContaining({ name: 'Nasi kecil (tambah)', quantity: 3, unitPriceSen: 0 })])
+    expect(view.panels[1]).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Nasi besar (tambah)', quantity: 3, unitPriceSen: 200 }),
+      expect.objectContaining({ name: 'Meat', quantity: 6, unitPriceSen: 200 }),
+      expect.objectContaining({ name: 'Meat', quantity: 1, unitPriceSen: 300 }),
+    ]))
     expect(view.panels[2]).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Cola', quantity: 2, unitPriceSen: 300 }), expect.objectContaining({ name: 'Legacy', unitPriceSen: null })]))
     expect(view.groups).toHaveLength(2)
     expect(view.groups[0].orders).toHaveLength(1)

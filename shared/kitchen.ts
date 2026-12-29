@@ -9,8 +9,8 @@ export type KitchenReportLanguage = 'en' | 'zh' | 'ms'
 
 export const kitchenLabels: Record<KitchenCategory | 'unclassified', { zh: string; en: string; ms: string; unit: string }> = {
   meal: { zh: '餐盒总份数', en: 'Meal boxes', ms: 'Kotak makanan', unit: '份' },
-  rice_large: { zh: '其中：大饭', en: 'Large rice (included)', ms: 'Nasi besar (termasuk)', unit: '份' },
-  rice_small: { zh: '其中：小饭', en: 'Small rice (included)', ms: 'Nasi kecil (termasuk)', unit: '份' },
+  rice_large: { zh: '加大饭', en: 'Large rice (extra)', ms: 'Nasi besar (tambah)', unit: '份' },
+  rice_small: { zh: '加小饭', en: 'Small rice (extra)', ms: 'Nasi kecil (tambah)', unit: '份' },
   extra_meat: { zh: '加肉', en: 'Extra meat', ms: 'Daging tambahan', unit: '份' },
   extra_vegetable: { zh: '加菜', en: 'Extra vegetables', ms: 'Sayur tambahan', unit: '份' },
   meat_box: { zh: '独立肉盒', en: 'Meat boxes', ms: 'Kotak daging', unit: '盒' },

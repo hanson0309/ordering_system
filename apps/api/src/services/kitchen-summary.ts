@@ -17,7 +17,7 @@ export function isKitchenDate(value: string): boolean {
 const legacyAddonCategories: Record<string, AddonKitchenCategory> = {
   '+ meat': 'extra_meat',
   '+ local vegetable': 'extra_vegetable',
-  '+ rice': 'rice_large',
+  '+ rice': 'rice_small',
   '+ rice (extra)': 'rice_large',
   '- rice': 'other',
   '+ kuah': 'other',
