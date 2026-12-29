@@ -59,17 +59,17 @@ describe('region menu', () => {
     const foreignMenu = await SELF.fetch('https://test.local/api/public/region-menu/other/other-store/products')
     expect((await foreignMenu.json<{ products: { id: string }[] }>()).products.map((item) => item.id)).not.toContain(product.id)
 
-    const order = await SELF.fetch('https://test.local/api/public/region-menu/main/k12/orders', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ idempotencyKey: 'region-menu-order', customer: { name: 'Ben', phone: '0123456789' }, items: [{ productId: product.id, quantity: 1 }] }),
-    })
+    const orderForm = new FormData()
+    orderForm.append('order', JSON.stringify({ idempotencyKey: 'region-menu-order', customer: { name: 'Ben', phone: '0123456789' }, items: [{ productId: product.id, quantity: 1 }] }))
+    orderForm.append('file', new Blob(['receipt'], { type: 'application/pdf' }), 'receipt.pdf')
+    const order = await SELF.fetch('https://test.local/api/public/region-menu/main/k12/orders', { method: 'POST', body: orderForm })
     expect(order.status).toBe(201)
     const { orderId } = await order.json<{ orderId: string }>()
     expect(await db().select({ branchId: orders.branchId }).from(orders).where(eq(orders.id, orderId))).toEqual([{ branchId: second }])
-    expect((await SELF.fetch('https://test.local/api/public/region-menu/other/other-store/orders', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ idempotencyKey: 'wrong-region', customer: { name: 'Ben', phone: '0123456789' }, items: [{ productId: product.id, quantity: 1 }] }),
-    })).status).toBe(400)
+    const wrongForm = new FormData()
+    wrongForm.append('order', JSON.stringify({ idempotencyKey: 'wrong-region', customer: { name: 'Ben', phone: '0123456789' }, items: [{ productId: product.id, quantity: 1 }] }))
+    wrongForm.append('file', new Blob(['receipt'], { type: 'application/pdf' }), 'receipt.pdf')
+    expect((await SELF.fetch('https://test.local/api/public/region-menu/other/other-store/orders', { method: 'POST', body: wrongForm })).status).toBe(400)
     expect((await db().select({ regionId: products.regionId }).from(products).where(eq(products.id, product.id)))[0].regionId).toBe(regionId)
     const removeStore = await SELF.fetch(`https://test.local/api/dashboard/branches/${first}`, { method: 'DELETE', headers: { cookie } })
     expect(removeStore.status).toBe(200)

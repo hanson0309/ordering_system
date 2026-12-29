@@ -25,6 +25,7 @@ export interface CreateOrderInput {
   idempotencyKey: string
   customer: { name: string; phone: string }
   items: CreateOrderItemInput[]
+  receipt?: { key: string; contentType: string }
 }
 
 export class OrderValidationError extends Error {
@@ -196,6 +197,9 @@ export async function createOrder(
       pricingRuleNameSnapshot: pricingRule?.name ?? null,
       totalSen,
       idempotencyKey: input.idempotencyKey,
+      paymentReceiptKey: input.receipt?.key ?? null,
+      paymentReceiptContentType: input.receipt?.contentType ?? null,
+      paymentReceiptUploadedAt: input.receipt ? now : null,
     })
     const itemsInsert = db.insert(orderItems).values(
       input.items.map((item) => ({

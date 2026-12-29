@@ -1,10 +1,37 @@
 import { describe, it, expect } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { customers, orders, orderItems, notificationJobs, products } from '../src/db/schema'
+import { branches, customers, orders, orderItems, notificationJobs, products } from '../src/db/schema'
 import { scoped } from '../src/repositories/scoped'
-import { db, createCustomer, createOrder, createTenant, createProduct, postPublicOrder } from './helpers'
+import { getMalaysiaDate } from '../src/services/scheduled-meals'
+import { db, createCustomer, createOrder, createTenant, createProduct, postPublicOrder, SELF, env } from './helpers'
 
 describe('public order creation', () => {
+  it('requires a valid receipt before creating an order or notification', async () => {
+    const tenant = await createTenant('Receipt Required', 'receipt-required')
+    const productId = await createProduct(tenant)
+    await db().update(branches).set({ deliveryPeriod: 'lunch' }).where(eq(branches.tenantId, tenant))
+    const input = { idempotencyKey: 'missing-receipt', customer: { name: 'Ali', phone: '0123456789' }, items: [{ productId, quantity: 1 }] }
+    const url = 'https://test.local/api/public/receipt-required/main/default/orders'
+    const withoutFile = new FormData()
+    withoutFile.append('order', JSON.stringify(input))
+    const missing = await SELF.fetch(url, { method: 'POST', body: withoutFile })
+    expect(missing.status).toBe(400)
+    await expect(missing.json()).resolves.toEqual({ error: 'payment_receipt_required' })
+    const oldClient = await SELF.fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+    expect(oldClient.status).toBe(400)
+    const invalid = await postPublicOrder('receipt-required', input, new Blob(['bad'], { type: 'text/plain' }))
+    expect(invalid.status).toBe(400)
+    expect(await db().select().from(orders).where(scoped(orders, tenant))).toEqual([])
+    expect(await db().select().from(notificationJobs).where(scoped(notificationJobs, tenant))).toEqual([])
+
+    const created = await postPublicOrder('receipt-required', input)
+    expect(created.status).toBe(201)
+    const body = await created.json<{ orderId: string; items: { name: string; quantity: number; date: string; period: string | null }[] }>()
+    expect(body.items).toEqual([{ name: 'Test Product', quantity: 1, date: getMalaysiaDate(new Date()), period: 'lunch' }])
+    const [saved] = await db().select().from(orders).where(eq(orders.id, body.orderId))
+    expect(saved.paymentReceiptKey).toBeTruthy()
+    expect(await env.DOCS_BUCKET.get(saved.paymentReceiptKey!)).not.toBeNull()
+  })
   it('rejects empty names, more than three letters and non-English characters', async () => {
     const tenant = await createTenant('NE', 'order-name-invalid')
     const productId = await createProduct(tenant)

@@ -119,14 +119,11 @@ describe('payment QR and receipt uploads', () => {
     expect(download.headers.get('content-disposition')).toMatch(/^attachment; filename="payment-receipt-.+\.pdf"$/)
 
     const remove = await SELF.fetch(`https://test.local/api/public/receipt-store/main/${location.slug}/orders/${orderId}/payment-receipt`, { method: 'DELETE' })
-    expect(remove.status).toBe(200)
-    await expect(remove.json()).resolves.toEqual({ orderId, deleted: true })
+    expect(remove.status).toBe(403)
 
     const [removed] = await db().select().from(orders).where(eq(orders.id, orderId)).limit(1)
-    expect(removed.paymentReceiptKey).toBeNull()
-    expect(removed.paymentReceiptContentType).toBeNull()
-    expect(removed.paymentReceiptUploadedAt).toBeNull()
-    expect((await SELF.fetch(`https://test.local/api/dashboard/orders/${orderId}/payment-receipt?branchId=${location.id}`, { headers: { cookie } })).status).toBe(404)
+    expect(removed.paymentReceiptKey).not.toBeNull()
+    expect((await SELF.fetch(`https://test.local/api/dashboard/orders/${orderId}/payment-receipt?branchId=${location.id}`, { headers: { cookie } })).status).toBe(200)
   })
 
   it('rejects unsupported receipt files and files larger than 5 MB', async () => {

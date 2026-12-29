@@ -143,7 +143,7 @@ export async function getPublic(slug: string, path: string) {
   return SELF.fetch(`https://test.local/api/public/${tenantSlug}/${region?.slug ?? 'missing'}/${storeSlug ?? 'missing'}${path}`)
 }
 
-export async function postPublicOrder(slug: string, body: unknown) {
+export async function postPublicOrder(slug: string, body: unknown, file: Blob = new Blob(['%PDF-1.4 test receipt'], { type: 'application/pdf' })) {
   const [tenantSlug, explicitRegionOrStoreSlug, explicitStoreSlug] = slug.split('/')
   const [tenant] = await db().select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, tenantSlug)).limit(1)
   const [branch] = await db()
@@ -155,11 +155,10 @@ export async function postPublicOrder(slug: string, body: unknown) {
   const storeSlug = explicitStoreSlug ?? explicitRegionOrStoreSlug ?? branch?.slug
   const regionId = explicitStoreSlug ? (await db().select({ id: regions.id }).from(regions).where(and(eq(regions.tenantId, tenant!.id), eq(regions.slug, explicitRegionOrStoreSlug))).limit(1))[0]?.id : branch?.regionId
   const [region] = regionId ? await db().select({ slug: regions.slug }).from(regions).where(eq(regions.id, regionId)).limit(1) : []
-  return SELF.fetch(`https://test.local/api/public/${tenantSlug}/${region?.slug ?? 'missing'}/${storeSlug ?? 'missing'}/orders`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  const form = new FormData()
+  form.append('order', JSON.stringify(body))
+  form.append('file', file, 'receipt.pdf')
+  return SELF.fetch(`https://test.local/api/public/${tenantSlug}/${region?.slug ?? 'missing'}/${storeSlug ?? 'missing'}/orders`, { method: 'POST', body: form })
 }
 
 export { SELF, env }

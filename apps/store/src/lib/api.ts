@@ -64,6 +64,7 @@ export interface CreateOrderResponse {
   deliveryFeeSen: number
   pricingRuleName: string | null
   status: string
+  items: { name: string; quantity: number; date: string | null; period: 'lunch' | 'dinner' | null }[]
 }
 
 export interface Organization {
@@ -153,28 +154,17 @@ export interface SubmitOrderInput {
   items: { productId: string; quantity: number; serviceDate?: string; options?: AddonSelection }[]
 }
 
-export function submitOrder(storePath: string, input: SubmitOrderInput) {
-  return request<CreateOrderResponse>(`${storePath ? `/public/${storePath}` : '/public'}/orders`, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  })
-}
-
-export async function uploadPaymentReceipt(storePath: string, orderId: string, file: File) {
+export async function submitOrder(storePath: string, input: SubmitOrderInput, file: File) {
   const form = new FormData()
+  form.append('order', JSON.stringify(input))
   form.append('file', file)
-  const apiPath = `/api/public/${storePath}`
-  const res = await fetch(`${apiPath}/orders/${orderId}/payment-receipt`, { method: 'POST', body: form })
+  const res = await fetch(`/api/public/${storePath}/orders`, { method: 'POST', body: form })
   const body = await res.json().catch(() => null)
-  if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | null)?.error ?? 'unknown_error')
-  return body as { orderId: string; uploaded: boolean }
-}
-
-export async function deletePaymentReceipt(storePath: string, orderId: string) {
-  const res = await fetch(`/api/public/${storePath}/orders/${orderId}/payment-receipt`, { method: 'DELETE' })
-  const body = await res.json().catch(() => null)
-  if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | null)?.error ?? 'unknown_error')
-  return body as { orderId: string; deleted: boolean }
+  if (!res.ok) {
+    const error = body as { error?: string; cutoffAt?: string } | null
+    throw new ApiError(res.status, error?.error ?? 'unknown_error', error?.cutoffAt)
+  }
+  return body as CreateOrderResponse
 }
 
 export function login(email: string, password: string) {

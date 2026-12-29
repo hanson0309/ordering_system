@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useCart } from '../cart/CartContext'
 import type { CartLine } from '../cart/CartContext'
 import { cartLineKey } from '../cart/CartContext'
-import { ApiError, formatSen, submitOrder } from '../lib/api'
+import { ApiError, formatSen, getStore, submitOrder, type StoreInfo } from '../lib/api'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { getPublicStorePath, getStoreUrlBase } from '../lib/storePath'
 import { addonSelectionTotal, getSelectedAddonCounts } from '../lib/addons'
@@ -42,11 +42,27 @@ export default function CartPage() {
   const { t, language } = useLanguage()
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
+  const [receipt, setReceipt] = useState<File | null>(null)
+  const [store, setStore] = useState<StoreInfo | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [idempotencyKey] = useState(newIdempotencyKey)
   const storeSlug = storePath
-  const canSubmit = !submitting && lines.length > 0 && name.length > 0 && phone.trim().length > 0
+  useEffect(() => { if (storePath) void getStore(storePath).then(setStore).catch(() => setStore(null)) }, [storePath])
+  const canSubmit = !submitting && lines.length > 0 && name.length > 0 && phone.trim().length > 0 && receipt !== null
+  const bankInfo = store?.businessInfo
+  const hasBankInfo = Boolean(bankInfo?.bankName || bankInfo?.bankAccountNumber || bankInfo?.bankAccountName)
+
+  function chooseReceipt(file: File | undefined) {
+    if (!file) return
+    if (!['image/png', 'image/jpeg', 'image/webp', 'application/pdf'].includes(file.type) || file.size === 0) {
+      setReceipt(null); setError(t('Choose an image or PDF receipt.')); return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setReceipt(null); setError(t('Payment receipt is too large.')); return
+    }
+    setReceipt(file); setError(null)
+  }
 
   async function handleCheckout() {
     if (!canSubmit) return
@@ -56,11 +72,11 @@ export default function CartPage() {
         idempotencyKey,
         customer: { name, phone: phone.trim() },
         items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity, serviceDate: line.product.serviceDate ?? undefined, options: line.options })),
-      })
+      }, receipt!)
       clear(); navigate(`${storeUrlBase}/order/${order.orderId}`, { state: order })
     } catch (err) {
       const cutoff = err instanceof ApiError && err.cutoffAt ? new Intl.DateTimeFormat(language === 'zh' ? 'zh-MY' : 'en-MY', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(err.cutoffAt)) : null
-      setError(err instanceof ApiError && err.code === 'order_cutoff_passed' ? cutoff ? t('The order deadline ({cutoff}, Malaysia time) has passed. Please choose another date.', { cutoff }) : t('The order deadline for a meal in your cart has passed. Please choose another date.') : err instanceof ApiError && err.code === 'invalid_order' ? t('A meal in your cart has closed or is no longer available. Please return to the menu.') : err instanceof ApiError && err.code === 'invalid_input' ? t('Please check your name and phone number.') : t('Order submission failed. Please try again later.'))
+      setError(err instanceof ApiError && err.code === 'order_cutoff_passed' ? cutoff ? t('The order deadline ({cutoff}, Malaysia time) has passed. Please choose another date.', { cutoff }) : t('The order deadline for a meal in your cart has passed. Please choose another date.') : err instanceof ApiError && err.code === 'invalid_order' ? t('A meal in your cart has closed or is no longer available. Please return to the menu.') : err instanceof ApiError && err.code === 'invalid_input' ? t('Please check your name and phone number.') : err instanceof ApiError && err.code === 'file_too_large' ? t('Payment receipt is too large.') : err instanceof ApiError && (err.code === 'invalid_file' || err.code === 'payment_receipt_required') ? t('Choose an image or PDF receipt.') : t('Order submission failed. Please try again later.'))
     } finally { setSubmitting(false) }
   }
 
@@ -91,6 +107,15 @@ export default function CartPage() {
               <input required value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={20} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100" placeholder={t('e.g. 0123456789')} />
             </label>
           </div>
+        </section>
+        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 className="font-semibold">{t('Payment details')}</h2>
+          {store?.paymentQrUrl && <div className="mt-4 text-center"><p className="text-sm text-slate-600">{t('Pay using this QR code')}</p><img src={store.paymentQrUrl} alt={t('Seller payment QR code')} className="mx-auto mt-3 max-h-56 rounded-lg" /></div>}
+          {hasBankInfo && <div className="mt-4 space-y-1 rounded-lg bg-slate-50 p-4 text-sm"><p className="font-semibold">{t('Bank transfer')}</p>{bankInfo?.bankName && <p>{t('Bank')}: {bankInfo.bankName}</p>}{bankInfo?.bankAccountNumber && <p>{t('Account number')}: {bankInfo.bankAccountNumber}</p>}{bankInfo?.bankAccountName && <p>{t('Account name')}: {bankInfo.bankAccountName}</p>}</div>}
+          <label className="mt-5 block text-sm font-medium">{t('Payment receipt (required)')}
+            <input type="file" required accept="image/png,image/jpeg,image/webp,application/pdf" onChange={(event) => chooseReceipt(event.target.files?.[0])} className="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" />
+          </label>
+          <p className="mt-2 text-xs text-slate-500">{t('Upload an image or PDF, up to 5 MB, before submitting.')}</p>
         </section>
         {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
         <button type="button" onClick={() => void handleCheckout()} disabled={!canSubmit} className="w-full rounded-xl bg-slate-950 px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">{submitting ? t('Submitting...') : `${t('Submit order')} · ${formatSen(totalSen)}`}</button>

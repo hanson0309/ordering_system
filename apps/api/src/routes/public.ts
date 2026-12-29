@@ -2,13 +2,14 @@ import { Hono } from 'hono'
 import { and, asc, eq, isNull, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { createDb } from '../db/client'
-import { branches, categories, orders, products, pricingRules, regions, tenants, tenantSettings } from '../db/schema'
+import { branches, categories, orderItems, orders, products, pricingRules, regions, tenants, tenantSettings } from '../db/schema'
 import { scoped } from '../repositories/scoped'
 import { resolvePublicTenant } from '../auth/middleware'
 import { createOrder, OrderValidationError } from '../services/orders'
 import { expandWeeklyProduct, filterOpenScheduledMeals, getBranchPricingRule, getMalaysiaDate, isScheduledMeal, isWeeklyMeal, resolveEffectiveProductPrices } from '../services/scheduled-meals'
 import type { Env, AppVariables } from '../types'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
+import { newId } from '../lib/id'
 
 export const publicRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 export const publicRegionRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>()
@@ -168,7 +169,17 @@ const createOrderSchema = z.object({
 })
 
 publicRoutes.post('/orders', async (c) => {
-  const parsed = createOrderSchema.safeParse(await c.req.json().catch(() => null))
+  if (!c.req.header('content-type')?.includes('multipart/form-data')) return c.json({ error: 'payment_receipt_required' }, 400)
+  const body = await c.req.parseBody().catch(() => null)
+  const file = body?.file
+  if (!isUploadFile(file)) return c.json({ error: 'payment_receipt_required' }, 400)
+  const validated = await validateUpload(file, 'receipt')
+  const uploadError = uploadErrorResponse(validated)
+  if (uploadError) return c.json({ error: uploadError.error }, uploadError.status as 400 | 413)
+  if (!validated || validated === 'too_large' || validated.bytes.byteLength === 0) return c.json({ error: 'invalid_file' }, 400)
+  let payload: unknown
+  try { payload = JSON.parse(String(body?.order ?? '')) } catch { return c.json({ error: 'invalid_input' }, 400) }
+  const parsed = createOrderSchema.safeParse(payload)
   if (!parsed.success) {
     return c.json({ error: 'invalid_input' }, 400)
   }
@@ -176,12 +187,21 @@ publicRoutes.post('/orders', async (c) => {
   const tenant = c.get('publicTenant')
   const branch = c.get('publicBranch')
   const db = createDb(c.env)
+  const key = `private/${tenant.id}/order-receipts/${newId('receipt')}.${validated.extension}`
+  let persisted = false
 
   try {
-    const order = await createOrder(db, tenant.id, parsed.data, branch?.id ?? null)
+    await c.env.DOCS_BUCKET.put(key, validated.bytes, { httpMetadata: { contentType: validated.contentType } })
+    const order = await createOrder(db, tenant.id, { ...parsed.data, receipt: { key, contentType: validated.contentType } }, branch?.id ?? null)
+    persisted = Boolean(order)
+    if (order?.paymentReceiptKey !== key) await c.env.DOCS_BUCKET.delete(key)
     if (!order) {
       return c.json({ error: 'order_failed' }, 500)
     }
+    const items = await db.select({
+      name: orderItems.productNameSnapshot, quantity: orderItems.quantity,
+      date: orderItems.preparationDateSnapshot, period: orderItems.preparationPeriodSnapshot,
+    }).from(orderItems).where(and(eq(orderItems.tenantId, tenant.id), eq(orderItems.orderId, order.id)))
     return c.json(
       {
         orderId: order.id,
@@ -190,10 +210,12 @@ publicRoutes.post('/orders', async (c) => {
         deliveryFeeSen: order.deliveryFeeSenSnapshot,
         pricingRuleName: order.pricingRuleNameSnapshot,
         status: order.status,
+        items,
       },
       201,
     )
   } catch (err) {
+    if (!persisted) await c.env.DOCS_BUCKET.delete(key)
     if (err instanceof OrderValidationError) {
       return c.json({ error: err.message === 'order_cutoff_passed' ? 'order_cutoff_passed' : 'invalid_order', cutoffAt: err.cutoffAt?.toISOString() }, 400)
     }
@@ -229,26 +251,5 @@ publicRoutes.post('/orders/:orderId/payment-receipt', async (c) => {
 })
 
 publicRoutes.delete('/orders/:orderId/payment-receipt', async (c) => {
-  const tenant = c.get('publicTenant')
-  const branch = c.get('publicBranch')
-  const orderId = c.req.param('orderId')
-  const db = createDb(c.env)
-  const [order] = await db
-    .select({ id: orders.id, paymentReceiptKey: orders.paymentReceiptKey })
-    .from(orders)
-    .where(scoped(orders, tenant.id, and(eq(orders.id, orderId), branch ? eq(orders.branchId, branch.id) : isNull(orders.branchId))))
-    .limit(1)
-  if (!order?.paymentReceiptKey) return c.json({ error: 'not_found' }, 404)
-
-  await db.update(orders)
-    .set({
-      paymentReceiptKey: null,
-      paymentReceiptContentType: null,
-      paymentReceiptUploadedAt: null,
-      paymentReceiptCleanupStatus: 'deleted',
-      paymentReceiptDeletedAt: new Date(),
-    })
-    .where(scoped(orders, tenant.id, eq(orders.id, orderId)))
-  await c.env.DOCS_BUCKET.delete(order.paymentReceiptKey)
-  return c.json({ orderId, deleted: true })
+  return c.json({ error: 'receipt_required_for_order' }, 403)
 })
