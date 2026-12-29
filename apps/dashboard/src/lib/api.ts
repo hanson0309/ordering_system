@@ -273,6 +273,33 @@ export function retryKitchenAutoDelivery(accountUserId: string, deliveryId: stri
   return request<{ delivery: KitchenAutoDelivery }>(`/dashboard/whatsapp-kitchen-deliveries/${encodeURIComponent(deliveryId)}/retry`, { method: 'POST', body: JSON.stringify({ accountUserId }) })
 }
 
+export interface OrderListAutoSchedule {
+  lunchTime: string | null
+  dinnerTime: string | null
+  effectiveDate: string | null
+}
+
+export interface OrderListAutoDelivery {
+  id: string
+  reportDate: string
+  period: 'lunch' | 'dinner'
+  status: 'sending' | 'sent' | 'failed' | 'skipped'
+  errorCategory: string | null
+  orderCount: number
+}
+
+export function getOrderListAutoSchedule(accountUserId: string) {
+  return request<{ schedule: OrderListAutoSchedule; legacySendTimes: string[]; deliveries: OrderListAutoDelivery[] }>(`/dashboard/whatsapp-order-list-schedule?accountUserId=${encodeURIComponent(accountUserId)}`)
+}
+
+export function saveOrderListAutoSchedule(input: { accountUserId: string; lunchTime: string | null; dinnerTime: string | null }) {
+  return request<{ schedule: OrderListAutoSchedule }>('/dashboard/whatsapp-order-list-schedule', { method: 'PUT', body: JSON.stringify(input) })
+}
+
+export function retryOrderListAutoDelivery(accountUserId: string, deliveryId: string) {
+  return request<{ delivery: OrderListAutoDelivery }>(`/dashboard/whatsapp-order-list-deliveries/${encodeURIComponent(deliveryId)}/retry`, { method: 'POST', body: JSON.stringify({ accountUserId }) })
+}
+
 export function getDashboardUsers() {
   return request<{ users: DashboardUser[] }>('/dashboard/users')
 }

@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm'
 import { createDb, type Db } from '../db/client'
-import { accountWhatsappSettings, branches, customers, notificationJobs, orderItems, orders, regions, tenantSettings, tenants } from '../db/schema'
+import { accountOrderListSchedules, accountWhatsappSettings, branches, customers, notificationJobs, orderItems, orders, regions, tenantSettings, tenants } from '../db/schema'
 import { loadOrderPdfFont, renderOrderListPdf } from './order-pdf'
 import { decryptSecret } from './secret-crypto'
 import type { Env } from '../types'
@@ -214,7 +214,19 @@ export async function sendAccountKitchenDocument(env: Env, accountUserId: string
 
 export async function processDueNotifications(env: Env, limit = 10) {
   const db = createDb(env)
-  const settings = await db.select({ tenantId: tenantSettings.tenantId, accountUserId: tenants.accountUserId, sendTime: tenantSettings.orderListSendTime, lastSentDate: tenantSettings.orderListLastSentDate, organizationName: tenants.name }).from(tenantSettings).innerJoin(tenants, eq(tenants.id, tenantSettings.tenantId)).where(isNotNull(tenantSettings.orderListSendTime)).limit(limit)
+  const today = malaysiaDateParts().date
+  // Existing tenant schedules continue until an explicit account schedule
+  // takes effect. This also allows an all-null account schedule to turn them off.
+  const settings = await db.select({ tenantId: tenantSettings.tenantId, accountUserId: tenants.accountUserId, sendTime: tenantSettings.orderListSendTime, lastSentDate: tenantSettings.orderListLastSentDate, organizationName: tenants.name })
+    .from(tenantSettings)
+    .innerJoin(tenants, eq(tenants.id, tenantSettings.tenantId))
+    .where(and(isNotNull(tenantSettings.orderListSendTime),
+      sql`not exists (
+        select 1 from ${accountOrderListSchedules}
+        where ${accountOrderListSchedules.accountUserId} = ${tenants.accountUserId}
+          and ${accountOrderListSchedules.effectiveDate} <= ${today}
+      )`))
+    .limit(limit)
   for (const setting of settings) {
     try { await sendTenantOrderList(env, db, setting, new Date()) } catch (error) {
       if (error instanceof WhatsappError) {

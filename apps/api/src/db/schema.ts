@@ -6,6 +6,7 @@ import {
   integer,
   uniqueIndex,
   index,
+  primaryKey,
 } from 'drizzle-orm/sqlite-core'
 
 // ---------------------------------------------------------------------------
@@ -182,6 +183,38 @@ export const accountKitchenDeliveries = sqliteTable('account_kitchen_deliveries'
 }, (table) => [
   uniqueIndex('account_kitchen_deliveries_slot_unique').on(table.accountUserId, table.reportDate, table.period),
   index('account_kitchen_deliveries_account_date_idx').on(table.accountUserId, table.reportDate),
+])
+
+export const accountOrderListSchedules = sqliteTable('account_order_list_schedules', {
+  accountUserId: text('account_user_id').notNull().references(() => users.id),
+  lunchTime: text('lunch_time'),
+  dinnerTime: text('dinner_time'),
+  effectiveDate: text('effective_date').notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+}, (table) => [
+  primaryKey({ columns: [table.accountUserId, table.effectiveDate] }),
+])
+
+export const accountOrderListDeliveries = sqliteTable('account_order_list_deliveries', {
+  id: text('id').primaryKey(),
+  accountUserId: text('account_user_id').notNull().references(() => users.id),
+  reportDate: text('report_date').notNull(),
+  period: text('period', { enum: ['lunch', 'dinner'] }).notNull(),
+  status: text('status', { enum: ['sending', 'sent', 'failed', 'skipped'] }).notNull(),
+  errorCategory: text('error_category'),
+  orderCount: integer('order_count').notNull().default(0),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+}, (table) => [
+  uniqueIndex('account_order_list_deliveries_slot_unique').on(table.accountUserId, table.reportDate, table.period),
+  index('account_order_list_deliveries_account_date_idx').on(table.accountUserId, table.reportDate),
+])
+
+export const accountOrderListDeliveryOrders = sqliteTable('account_order_list_delivery_orders', {
+  deliveryId: text('delivery_id').notNull().references(() => accountOrderListDeliveries.id, { onDelete: 'cascade' }),
+  orderId: text('order_id').notNull().references(() => orders.id),
+}, (table) => [
+  primaryKey({ columns: [table.deliveryId, table.orderId] }),
 ])
 
 // Server-side sessions. The cookie only ever carries an opaque random token;

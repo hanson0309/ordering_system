@@ -41,10 +41,14 @@ An automatic PDF combines all active stores owned by the selected account. Empty
 
 Automatic kitchen reports use the same account-specific WhatsApp recipient and approved document template as manual reports and order lists. Configure and test the WhatsApp integration before enabling a schedule.
 
+The **Automatic daily order list / 每日订单汇总自动发送** section sits beside the kitchen schedule for the selected dashboard account. Set separate Malaysia-time lunch and dinner times; leaving either blank disables that slot, and leaving both blank disables automatic order lists. The schedule takes effect on the next Malaysia calendar day. Each PDF combines the account's active stores and contains only orders for its meal period. A scheduled slot with no pending orders sends no message. Recent deliveries and failures are shown in the settings panel; manual per-store order-list sending remains in **Orders**. Orders arriving after their meal's scheduled report need a manual review and send.
+
+Existing store-level single-time schedules continue until the account schedule takes effect. Saving the new account schedule replaces those store-level sends for that account, including when both new times are blank. Orders without an identifiable lunch or dinner period are excluded from the two automatic meal reports and need separate review.
+
 ## Rollout
 
 1. Run the API tests and API/store/dashboard builds.
-2. Verify the target D1 environment and apply migrations through `0021_account_kitchen_auto_send.sql` before deploying the API (new queries reference the new tables and columns).
+2. Verify the target D1 environment and apply all pending migrations, including the account order-list schedule and delivery tables, before deploying the API (new queries reference those tables).
 3. Deploy API, then Pages. Retain the existing Chinese font and configure the WhatsApp encryption key.
 4. Classify existing products and add-on options in the catalog. Historical unknowns remain flagged; do not treat them as a complete kitchen count.
 5. Check a small set of known orders against the preview and downloaded PDF before manually sending.

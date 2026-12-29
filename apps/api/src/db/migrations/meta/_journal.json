@@ -176,6 +176,13 @@
       "when": 1798502400003,
       "tag": "0026_region_payment_qr",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798502400004,
+      "tag": "0027_account_order_list_schedule",
+      "breakpoints": true
     }
   ]
 }

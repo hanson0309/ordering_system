@@ -27,6 +27,9 @@ import {
   getKitchenAutoSchedule,
   saveKitchenAutoSchedule,
   retryKitchenAutoDelivery,
+  getOrderListAutoSchedule,
+  saveOrderListAutoSchedule,
+  retryOrderListAutoDelivery,
   getDashboardUsers,
   createDashboardUser,
   updateDashboardUser,
@@ -55,6 +58,7 @@ import type {
   DashboardProduct,
   DashboardSettings,
   KitchenAutoDelivery,
+  OrderListAutoDelivery,
   DashboardSummary,
   DashboardAnalyticsPeriod,
   DashboardOrder,
@@ -946,7 +950,6 @@ function Settings({ settings, canManage, onSaved }: { settings: DashboardSetting
   const [storeSlug, setStoreSlug] = useState(settings?.tenant.slug ?? '')
   const [design, setDesign] = useState<'clean' | 'midnight' | 'warm'>('clean')
   const [tagline, setTagline] = useState('')
-  const [orderListSendTime, setOrderListSendTime] = useState('')
   const [receiptRetentionDays, setReceiptRetentionDays] = useState(90)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -957,13 +960,12 @@ function Settings({ settings, canManage, onSaved }: { settings: DashboardSetting
     const savedDesign = businessInfo?.design
     setDesign(savedDesign === 'midnight' || savedDesign === 'warm' ? savedDesign : 'clean')
     setTagline(typeof businessInfo?.tagline === 'string' ? businessInfo.tagline : '')
-    setOrderListSendTime(settings?.settings.orderListSendTime ?? '')
     setReceiptRetentionDays(settings?.settings.receiptRetentionDays ?? 90)
   }, [settings])
   async function save(event: FormEvent) {
     event.preventDefault(); setSaving(true); setError(null)
     try {
-      await updateDashboardSettings({ name: storeName.trim(), slug: storeSlug.trim().toLowerCase(), businessInfo: { ...(settings?.settings.businessInfo ?? {}), design, tagline: tagline.trim() || null }, orderListSendTime: orderListSendTime || null, receiptRetentionDays })
+      await updateDashboardSettings({ name: storeName.trim(), slug: storeSlug.trim().toLowerCase(), businessInfo: { ...(settings?.settings.businessInfo ?? {}), design, tagline: tagline.trim() || null }, receiptRetentionDays })
       await onSaved()
     } catch (err) {
       setError(err instanceof ApiError && err.code === 'slug_taken' ? t('This link name is already in use.') : err instanceof ApiError && err.code === 'invalid_input' ? t('Link names may only contain lowercase letters, numbers, and hyphens.') : t('Store settings could not be saved.'))
@@ -974,9 +976,7 @@ function Settings({ settings, canManage, onSaved }: { settings: DashboardSetting
     <div><label htmlFor="store-slug" className="mb-1.5 block text-sm font-medium">{t('Public link name')}</label><div className="flex items-center"><span className="rounded-l-lg border border-r-0 border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">/</span><input id="store-slug" value={storeSlug} onChange={(event) => setStoreSlug(event.target.value)} disabled={!canManage} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={80} className="min-w-0 flex-1 rounded-r-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /></div><p className="mt-1 text-xs text-slate-400">{t('Use lowercase letters, numbers, and hyphens only.')}</p></div>
     <div><label htmlFor="store-design" className="mb-1.5 block text-sm font-medium">{t('Store style')}</label><select id="store-design" value={design} onChange={(event) => setDesign(event.target.value as typeof design)} disabled={!canManage} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100"><option value="clean">{t('Clean white')}</option><option value="midnight">{t('Midnight blue')}</option><option value="warm">{t('Warm orange')}</option></select></div>
     <div><label htmlFor="store-tagline" className="mb-1.5 block text-sm font-medium">{t('Welcome tagline (optional)')}</label><input id="store-tagline" value={tagline} onChange={(event) => setTagline(event.target.value)} disabled={!canManage} maxLength={160} placeholder={t('e.g. Freshly made every day')} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /></div>
-    <div><label htmlFor="order-list-send-time" className="mb-1.5 block text-sm font-medium">{t('Daily order list time')}</label><input id="order-list-send-time" type="time" value={orderListSendTime} onChange={(event) => setOrderListSendTime(event.target.value)} disabled={!canManage} className="rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /><p className="mt-1 text-xs text-slate-400">{t('Leave empty to disable the daily WhatsApp order list. Malaysia time.')}</p></div>
     <div><label htmlFor="receipt-retention-days" className="mb-1.5 block text-sm font-medium">{t('Payment receipt retention')}</label><select id="receipt-retention-days" value={receiptRetentionDays} onChange={(event) => setReceiptRetentionDays(Number(event.target.value))} disabled={!canManage} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100"><option value={0}>{t('Keep indefinitely')}</option><option value={30}>{t('30 days')}</option><option value={90}>{t('90 days (recommended)')}</option><option value={180}>{t('180 days')}</option><option value={365}>{t('365 days')}</option></select><p className="mt-1 text-xs text-slate-400">{t('Only completed or cancelled order receipts are removed. Payment QR images are never deleted.')}</p></div>
-    <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{t('The daily order list is sent to the configured WhatsApp recipient.')}</p>
     {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
     {canManage && <button type="submit" disabled={saving || !storeName.trim() || !storeSlug.trim()} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{saving ? t('Saving...') : t('Save settings')}</button>}
   </form></section>
@@ -1095,7 +1095,82 @@ function WhatsAppSettings() {
     </form>
     }
     {accountUserId && <KitchenAutoSettings key={accountUserId} accountUserId={accountUserId} />}
+    {accountUserId && <OrderListAutoSettings key={accountUserId} accountUserId={accountUserId} />}
   </section>
+}
+
+function OrderListAutoSettings({ accountUserId }: { accountUserId: string }) {
+  const { t, language } = useLanguage()
+  const [lunchTime, setLunchTime] = useState('08:05')
+  const [dinnerTime, setDinnerTime] = useState('14:05')
+  const [effectiveDate, setEffectiveDate] = useState<string | null>(null)
+  const [legacySendTimes, setLegacySendTimes] = useState<string[]>([])
+  const [deliveries, setDeliveries] = useState<OrderListAutoDelivery[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [retryingId, setRetryingId] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void getOrderListAutoSchedule(accountUserId).then(({ schedule, legacySendTimes: existingTimes, deliveries: recent }) => {
+      if (!active) return
+      setLunchTime(schedule.lunchTime ?? (schedule.effectiveDate ? '' : '08:05'))
+      setDinnerTime(schedule.dinnerTime ?? (schedule.effectiveDate ? '' : '14:05'))
+      setEffectiveDate(schedule.effectiveDate)
+      setLegacySendTimes(existingTimes)
+      setDeliveries(recent)
+    }).catch(() => { if (active) setError(t('Daily order list schedule could not be loaded.')) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [accountUserId])
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    setSaving(true); setMessage(null); setError(null)
+    try {
+      const { schedule } = await saveOrderListAutoSchedule({ accountUserId, lunchTime: lunchTime || null, dinnerTime: dinnerTime || null })
+      setEffectiveDate(schedule.effectiveDate)
+      setMessage(t('Daily order list schedule saved.'))
+    } catch {
+      setError(t('Daily order list schedule could not be saved.'))
+    } finally { setSaving(false) }
+  }
+
+  async function retry(delivery: OrderListAutoDelivery) {
+    if (!window.confirm(t('Check whether the order list already arrived before retrying. Retry may send a second copy.'))) return
+    setRetryingId(delivery.id); setMessage(null); setError(null)
+    try {
+      const { delivery: result } = await retryOrderListAutoDelivery(accountUserId, delivery.id)
+      setDeliveries((current) => current.map((item) => item.id === result.id ? result : item))
+      if (result.status === 'sent') setMessage(t('WhatsApp accepted the order list.'))
+      else setError(t('Order list retry failed. Check the WhatsApp configuration and report status.'))
+    } catch { setError(t('Order list retry failed. Check the WhatsApp configuration and report status.')) }
+    finally { setRetryingId(null) }
+  }
+
+  const statusLabel = (delivery: OrderListAutoDelivery) => delivery.status === 'sent' ? t('Accepted by WhatsApp') : delivery.status === 'skipped' ? t('No orders; skipped') : delivery.status === 'sending' ? t('Submitting') : `${t('Failed')}${delivery.errorCategory ? ` (${delivery.errorCategory})` : ''}`
+  return <div className="mt-8 border-t border-slate-200 pt-6">
+    <h3 className="font-semibold">{t('Automatic daily order list')}</h3>
+    <p className="mt-1 text-sm text-slate-500">{t('Send separate lunch and dinner order lists for this account’s stores every day. Times use Malaysia time.')}</p>
+    {loading ? <p className="mt-4 text-sm text-slate-500">{t('Loading...')}</p> : <form onSubmit={save} className="mt-4 space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div><label htmlFor="order-list-lunch-time" className="mb-1.5 block text-sm font-medium">{t('Lunch order list time')}</label><input id="order-list-lunch-time" type="time" value={lunchTime} onChange={(event) => setLunchTime(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div>
+        <div><label htmlFor="order-list-dinner-time" className="mb-1.5 block text-sm font-medium">{t('Dinner order list time')}</label><input id="order-list-dinner-time" type="time" value={dinnerTime} onChange={(event) => setDinnerTime(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div>
+      </div>
+      <p className="text-xs text-slate-500">{t('Leave a time empty to turn off that meal’s automatic order list. Both empty turns off the schedule.')}</p>
+      {!effectiveDate && <p className="text-xs text-slate-500">{t('Suggested times are inactive until you save this schedule.')}</p>}
+      {!effectiveDate && legacySendTimes.length > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('Existing store schedules at {times} continue until you save this account schedule.', { times: legacySendTimes.join(', ') })}</p>}
+      {(lunchTime || dinnerTime) && effectiveDate && <p className="text-xs text-slate-500">{t('Schedule starts on {date}.', { date: effectiveDate })}</p>}
+      {!lunchTime && !dinnerTime && effectiveDate && <p className="text-xs text-slate-500">{t('Automatic order lists turn off on {date}.', { date: effectiveDate })}</p>}
+      <p className="text-xs text-slate-500">{t('A saved schedule starts the next Malaysia calendar day. Each meal’s order list is submitted once; no orders means no message.')}</p>
+      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{message}</p>}
+      <button type="submit" disabled={saving} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{saving ? t('Saving...') : t('Save daily order list schedule')}</button>
+    </form>}
+    {deliveries.length > 0 && <div className="mt-6"><h4 className="text-sm font-semibold">{t('Recent automatic order lists')}</h4><ul className="mt-2 space-y-1 text-sm text-slate-600">{deliveries.map((delivery) => <li key={delivery.id} className="flex flex-wrap items-center gap-2">{delivery.reportDate} · {delivery.period === 'lunch' ? t('Lunch') : t('Dinner')} · {statusLabel(delivery)}{delivery.status === 'sent' ? ` · ${delivery.orderCount} ${language === 'zh' ? '单' : 'orders'}` : ''}{delivery.status === 'failed' && <button type="button" disabled={retryingId !== null} onClick={() => void retry(delivery)} className="text-xs font-medium text-amber-700 hover:text-amber-900 disabled:opacity-50">{retryingId === delivery.id ? t('Sending...') : t('Retry')}</button>}</li>)}</ul></div>}
+  </div>
 }
 
 function KitchenAutoSettings({ accountUserId }: { accountUserId: string }) {

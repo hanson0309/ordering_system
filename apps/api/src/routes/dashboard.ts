@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { requireAuth, requirePlatformAdmin, requireRole, requireTenant } from '../auth/middleware'
@@ -10,6 +10,8 @@ import {
   accountWhatsappSettings,
   accountKitchenSchedules,
   accountKitchenDeliveries,
+  accountOrderListSchedules,
+  accountOrderListDeliveries,
   auditLogs,
   branchAliases,
   branches,
@@ -34,6 +36,7 @@ import { scoped } from '../repositories/scoped'
 import { loadOrderPdfFont, renderOrderPdf } from '../services/order-pdf'
 import { renderPendingOrderList, sendOrderListNow, sendWhatsappTestMessage, WhatsappError } from '../services/notifications'
 import { malaysiaKitchenClock, retryKitchenAutoDelivery } from '../services/kitchen-auto-send'
+import { retryOrderListAutoDelivery } from '../services/order-list-auto-send'
 import { decryptSecret, encryptSecret } from '../services/secret-crypto'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
 import { parseMalaysiaCutoff } from '../services/scheduled-meals'
@@ -1499,6 +1502,59 @@ dashboardRoutes.post('/whatsapp-kitchen-deliveries/:deliveryId/retry', requirePl
   if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
   if (!(await resolveWhatsappAccount(c, parsed.data.accountUserId))) return c.json({ error: 'account_not_found' }, 404)
   const delivery = await retryKitchenAutoDelivery(c.env, parsed.data.accountUserId, c.req.param('deliveryId'))
+  if (delivery === null) return c.json({ error: 'not_found' }, 404)
+  if (delivery === false) return c.json({ error: 'not_retryable' }, 409)
+  return c.json({ delivery })
+})
+
+dashboardRoutes.get('/whatsapp-order-list-schedule', requirePlatformAdmin, async (c) => {
+  const accountUserId = c.req.query('accountUserId')
+  if (!(await resolveWhatsappAccount(c, accountUserId))) return c.json({ error: 'account_not_found' }, 404)
+  const db = createDb(c.env)
+  const [[schedule], deliveries, legacySettings] = await Promise.all([
+    db.select().from(accountOrderListSchedules).where(eq(accountOrderListSchedules.accountUserId, accountUserId!))
+      .orderBy(desc(accountOrderListSchedules.effectiveDate)).limit(1),
+    db.select({
+      id: accountOrderListDeliveries.id, reportDate: accountOrderListDeliveries.reportDate,
+      period: accountOrderListDeliveries.period, status: accountOrderListDeliveries.status,
+      errorCategory: accountOrderListDeliveries.errorCategory, orderCount: accountOrderListDeliveries.orderCount,
+    }).from(accountOrderListDeliveries).where(eq(accountOrderListDeliveries.accountUserId, accountUserId!))
+      .orderBy(desc(accountOrderListDeliveries.reportDate), desc(accountOrderListDeliveries.createdAt)).limit(10),
+    db.select({ sendTime: tenantSettings.orderListSendTime }).from(tenantSettings)
+      .innerJoin(tenants, eq(tenants.id, tenantSettings.tenantId))
+      .where(and(eq(tenants.accountUserId, accountUserId!), isNotNull(tenantSettings.orderListSendTime))),
+  ])
+  return c.json({
+    schedule: schedule
+      ? { lunchTime: schedule.lunchTime, dinnerTime: schedule.dinnerTime, effectiveDate: schedule.effectiveDate }
+      : { lunchTime: null, dinnerTime: null, effectiveDate: null },
+    legacySendTimes: [...new Set(legacySettings.map((row) => row.sendTime).filter((time): time is string => time !== null))].sort(),
+    deliveries,
+  })
+})
+
+const orderListScheduleSchema = z.object({
+  accountUserId: z.string().min(1),
+  lunchTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+  dinnerTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+})
+
+dashboardRoutes.put('/whatsapp-order-list-schedule', requirePlatformAdmin, async (c) => {
+  const parsed = orderListScheduleSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
+  if (!(await resolveWhatsappAccount(c, parsed.data.accountUserId))) return c.json({ error: 'account_not_found' }, 404)
+  const effectiveDate = malaysiaKitchenClock().tomorrow
+  const { accountUserId, ...values } = parsed.data
+  await createDb(c.env).insert(accountOrderListSchedules).values({ accountUserId, ...values, effectiveDate, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: [accountOrderListSchedules.accountUserId, accountOrderListSchedules.effectiveDate], set: { ...values, updatedAt: new Date() } })
+  return c.json({ schedule: { ...values, effectiveDate } })
+})
+
+dashboardRoutes.post('/whatsapp-order-list-deliveries/:deliveryId/retry', requirePlatformAdmin, async (c) => {
+  const parsed = z.object({ accountUserId: z.string().min(1) }).safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
+  if (!(await resolveWhatsappAccount(c, parsed.data.accountUserId))) return c.json({ error: 'account_not_found' }, 404)
+  const delivery = await retryOrderListAutoDelivery(c.env, parsed.data.accountUserId, c.req.param('deliveryId'))
   if (delivery === null) return c.json({ error: 'not_found' }, 404)
   if (delivery === false) return c.json({ error: 'not_retryable' }, 409)
   return c.json({ delivery })
