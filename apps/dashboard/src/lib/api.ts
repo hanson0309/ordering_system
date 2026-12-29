@@ -79,6 +79,7 @@ export interface DashboardOrder {
   regionName: string | null
   branchName: string | null
   hasPaymentReceipt: boolean
+  paymentReceiptContentType: string | null
   paymentReceiptCleanupStatus: 'active' | 'deleted'
   paymentReceiptDeletedAt: string | null
   notificationStatus: string | null

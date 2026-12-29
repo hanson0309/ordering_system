@@ -760,6 +760,7 @@ dashboardRoutes.get('/orders', async (c) => {
       customerName: customers.name,
       customerPhone: customers.phone,
       hasPaymentReceipt: orders.paymentReceiptKey,
+      paymentReceiptContentType: orders.paymentReceiptContentType,
       paymentReceiptCleanupStatus: orders.paymentReceiptCleanupStatus,
       paymentReceiptDeletedAt: orders.paymentReceiptDeletedAt,
       notificationStatus: notificationJobs.status,

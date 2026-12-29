@@ -504,7 +504,7 @@ function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, s
 
 function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetryNotification }: { orders: DashboardOrder[]; canDelete: boolean; deletingOrderId: string | null; onDeleteOrder: (order: DashboardOrder) => Promise<void>; onRetryNotification: (orderId: string) => Promise<void> }) {
   const { t, language } = useLanguage()
-  const [hoveredReceipt, setHoveredReceipt] = useState<{ orderId: string; orderNumber: string; url: string } | null>(null)
+  const [hoveredReceipt, setHoveredReceipt] = useState<{ orderId: string; orderNumber: string; url: string; contentType: string | null } | null>(null)
   const receiptHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => () => {
@@ -513,7 +513,7 @@ function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetr
 
   const showReceiptPreview = (order: DashboardOrder) => {
     if (receiptHideTimer.current) clearTimeout(receiptHideTimer.current)
-    setHoveredReceipt({ orderId: order.id, orderNumber: order.orderNumber, url: getDashboardPaymentReceipt(order.id) })
+    setHoveredReceipt({ orderId: order.id, orderNumber: order.orderNumber, url: getDashboardPaymentReceipt(order.id), contentType: order.paymentReceiptContentType })
   }
 
   const scheduleReceiptPreviewHide = () => {
@@ -556,7 +556,7 @@ function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetr
       {canDelete && <td className="px-4 py-3"><button type="button" disabled={deletingOrderId !== null} onClick={() => void onDeleteOrder(order)} className="text-sm font-medium text-red-700 hover:text-red-900 disabled:opacity-50">{deletingOrderId === order.id ? t('Deleting...') : t('Delete')}</button></td>}
     </tr>)}</tbody>
   </table></div>
-  {hoveredReceipt && <div role="presentation" onMouseEnter={keepReceiptPreview} onMouseLeave={scheduleReceiptPreviewHide} onMouseDown={(event) => { if (event.target === event.currentTarget) setHoveredReceipt(null) }} className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4"><section role="dialog" aria-modal="true" aria-labelledby="receipt-preview-title" className="pointer-events-auto flex h-[min(86vh,860px)] w-[min(88vw,760px)] max-w-full flex-col overflow-hidden rounded-xl bg-white shadow-2xl"><div className="flex items-center justify-between gap-4 border-b border-slate-200 px-4 py-3"><h2 id="receipt-preview-title" className="min-w-0 truncate text-sm font-semibold text-slate-900">{t('Preview receipt')} · {hoveredReceipt.orderNumber}</h2><button type="button" onClick={() => setHoveredReceipt(null)} aria-label={t('Close')} className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-600 hover:bg-slate-50">×</button></div><div className="min-h-0 flex-1 bg-slate-100 p-2"><iframe title={`${t('Preview receipt')} ${hoveredReceipt.orderNumber}`} src={hoveredReceipt.url} className="h-full w-full rounded border border-slate-200 bg-white" /></div></section></div>}
+  {hoveredReceipt && <div role="presentation" onMouseEnter={keepReceiptPreview} onMouseLeave={scheduleReceiptPreviewHide} className="pointer-events-none fixed inset-0 z-[60]"><section role="dialog" aria-modal="true" aria-labelledby="receipt-preview-title" className="pointer-events-auto fixed right-6 top-24 flex h-[35vh] w-[35vw] min-h-[260px] min-w-[300px] max-h-[620px] max-w-[560px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"><div className="flex items-center justify-between gap-4 border-b border-slate-200 px-4 py-3"><h2 id="receipt-preview-title" className="min-w-0 truncate text-sm font-semibold text-slate-900">{t('Preview receipt')} · {hoveredReceipt.orderNumber}</h2><button type="button" onClick={() => setHoveredReceipt(null)} aria-label={t('Close')} className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-600 hover:bg-slate-50">×</button></div><div className="flex min-h-0 flex-1 items-center justify-center bg-slate-100 p-3">{hoveredReceipt.contentType?.startsWith('image/') ? <img src={hoveredReceipt.url} alt={`${t('Preview receipt')} ${hoveredReceipt.orderNumber}`} className="max-h-full max-w-full object-contain" /> : <iframe title={`${t('Preview receipt')} ${hoveredReceipt.orderNumber}`} src={hoveredReceipt.url} className="h-full w-full rounded border border-slate-200 bg-white" />}</div></section></div>}
   </>
 }
 
