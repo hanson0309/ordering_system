@@ -1215,6 +1215,10 @@ describe('tenant dashboard', () => {
     expect(response.headers.get('content-type')).toBe('application/pdf')
     expect(new TextDecoder().decode((await response.arrayBuffer()).slice(0, 5))).toBe('%PDF-')
     expect(await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId))).toEqual(before)
+
+    const invalidPeriod = await SELF.fetch('https://test.local/api/dashboard/orders/order-list/pdf?period=breakfast', { headers: { cookie } })
+    expect(invalidPeriod.status).toBe(400)
+    await expect(invalidPeriod.json()).resolves.toEqual({ error: 'invalid_period' })
   })
 
   it('limits the dispatch PDF to items prepared on its Malaysia date, including already notified orders', async () => {
@@ -1233,10 +1237,11 @@ describe('tenant dashboard', () => {
       { id: mixedOrderId, tenantId: tenant, branchId: branch.id, customerId, orderNumber: 'DATE-MIXED', totalSen: 2000, idempotencyKey: newId('idem') },
     ])
     await db().insert(orderItems).values([
-      { id: newId('item'), tenantId: tenant, orderId: todayOrderId, productNameSnapshot: 'Today', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2026-12-28' },
+      { id: newId('item'), tenantId: tenant, orderId: todayOrderId, productNameSnapshot: 'Today lunch', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2026-12-28', preparationPeriodSnapshot: 'lunch' },
       { id: newId('item'), tenantId: tenant, orderId: futureOrderId, productNameSnapshot: 'Future', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2027-01-04' },
       { id: newId('item'), tenantId: tenant, orderId: anotherFutureOrderId, productNameSnapshot: 'Another future', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2027-01-04' },
-      { id: newId('item'), tenantId: tenant, orderId: mixedOrderId, productNameSnapshot: 'Today in mixed', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2026-12-28' },
+      { id: newId('item'), tenantId: tenant, orderId: mixedOrderId, productNameSnapshot: 'Today lunch in mixed', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2026-12-28', preparationPeriodSnapshot: 'lunch' },
+      { id: newId('item'), tenantId: tenant, orderId: mixedOrderId, productNameSnapshot: 'Today dinner in mixed', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2026-12-28', preparationPeriodSnapshot: 'dinner' },
       { id: newId('item'), tenantId: tenant, orderId: mixedOrderId, productNameSnapshot: 'Future in mixed', unitPriceSenSnapshot: 1000, quantity: 1, preparationDateSnapshot: '2027-01-04' },
     ])
     await db().insert(notificationJobs).values([
@@ -1249,6 +1254,10 @@ describe('tenant dashboard', () => {
     const result = await renderPendingOrderList(env as unknown as Env, tenant, regionId, new Date('2026-12-28T04:00:00Z'))
     expect(result).toMatchObject({ orderCount: 2, filename: 'order-list-2026-12-28.pdf' })
     expect(result?.pdf).toBeTruthy()
+    const lunch = await renderPendingOrderList(env as unknown as Env, tenant, regionId, new Date('2026-12-28T04:00:00Z'), 'lunch')
+    expect(lunch).toMatchObject({ orderCount: 2, filename: 'order-list-2026-12-28-lunch.pdf' })
+    const dinner = await renderPendingOrderList(env as unknown as Env, tenant, regionId, new Date('2026-12-28T04:00:00Z'), 'dinner')
+    expect(dinner).toMatchObject({ orderCount: 1, filename: 'order-list-2026-12-28-dinner.pdf' })
     const future = await renderPendingOrderList(env as unknown as Env, tenant, regionId, new Date('2027-01-04T04:00:00Z'))
     expect(future).toMatchObject({ orderCount: 3, filename: 'order-list-2027-01-04.pdf' })
   })

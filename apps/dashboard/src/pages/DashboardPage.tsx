@@ -71,6 +71,7 @@ import type {
   DashboardAddonGroup,
   DashboardAddonOption,
   DashboardOrderDateScope,
+  DashboardOrderListMealPeriod,
 } from '../lib/api'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { compressImage } from '../lib/image'
@@ -450,6 +451,7 @@ function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, s
   const [draftScope, setDraftScope] = useState(dateFilter.dateScope)
   const [draftFromDate, setDraftFromDate] = useState(dateFilter.fromDate)
   const [draftToDate, setDraftToDate] = useState(dateFilter.toDate)
+  const [downloadPeriod, setDownloadPeriod] = useState<DashboardOrderListMealPeriod>('all')
   useEffect(() => {
     setDraftScope(dateFilter.dateScope)
     setDraftFromDate(dateFilter.fromDate)
@@ -478,7 +480,14 @@ function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, s
           <label className="text-xs font-medium text-slate-600">{t('End date')}<input type="date" value={draftToDate} onChange={(event) => setDraftToDate(event.target.value)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900" /></label>
           <button type="button" disabled={!rangeIsValid} onClick={() => void onDateFilterChange({ dateScope: 'range', fromDate: draftFromDate, toDate: draftToDate })} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{t('Apply filter')}</button>
         </>}
-        <a href={getDashboardOrderListDownloadUrl(regionId)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">{t('Download PDF')}</a>
+        <label className="text-xs font-medium text-slate-600">{t('Order meal period')}
+          <select value={downloadPeriod} onChange={(event) => setDownloadPeriod(event.target.value as DashboardOrderListMealPeriod)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900">
+            <option value="all">{t('All meals')}</option>
+            <option value="lunch">{t('Lunch')}</option>
+            <option value="dinner">{t('Dinner')}</option>
+          </select>
+        </label>
+        <a href={getDashboardOrderListDownloadUrl(regionId, downloadPeriod)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">{t('Download PDF')}</a>
         {canManage && <button type="button" onClick={() => void onSendOrderListNow()} disabled={sendingOrderList} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{sendingOrderList ? t('Sending order list...') : t('Summarize and send now')}</button>}
       </div>
     </div>

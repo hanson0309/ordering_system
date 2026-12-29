@@ -120,7 +120,9 @@ function preparationPeriod() {
   return sql<'lunch' | 'dinner' | null>`case when ${orderItems.preparationDateSnapshot} is not null then ${orderItems.preparationPeriodSnapshot} else coalesce(${orderItems.servicePeriodSnapshot}, ${branches.deliveryPeriod}) end`
 }
 
-async function loadOrderListRows(db: Db, tenantId: string, date: string, regionId?: string, pendingOnly = false) {
+type OrderListMealPeriod = 'lunch' | 'dinner'
+
+async function loadOrderListRows(db: Db, tenantId: string, date: string, regionId?: string, pendingOnly = false, period?: OrderListMealPeriod) {
   const rows = await db.select({
     id: orders.id, orderNumber: orders.orderNumber, createdAt: orders.createdAt,
     customerName: customers.name, customerPhone: customers.phone,
@@ -141,6 +143,7 @@ async function loadOrderListRows(db: Db, tenantId: string, date: string, regionI
       eq(orderItems.tenantId, tenantId), ne(orders.status, 'cancelled'),
       eq(preparationDate(), date),
       regionId ? eq(branches.regionId, regionId) : undefined,
+      period ? eq(preparationPeriod(), period) : undefined,
       pendingOnly ? or(eq(notificationJobs.status, 'pending'), eq(notificationJobs.status, 'retry_scheduled')) : undefined,
       pendingOnly ? sql`(${notificationJobs.lastAttemptAt} is null or date(${notificationJobs.lastAttemptAt}, 'unixepoch', '+8 hours') <> ${date})` : undefined,
     ))
@@ -204,15 +207,16 @@ export async function sendOrderListNow(env: Env, tenantId: string, regionId?: st
   return orderCount
 }
 
-export async function renderPendingOrderList(env: Env, tenantId: string, regionId?: string, now = new Date()) {
+export async function renderPendingOrderList(env: Env, tenantId: string, regionId?: string, now = new Date(), period?: OrderListMealPeriod) {
   const db = createDb(env)
   const [tenant] = await db.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId)).limit(1)
   if (!tenant) return null
 
   const parts = malaysiaDateParts(now)
-  const rows = await loadOrderListRows(db, tenantId, parts.date, regionId)
+  const rows = await loadOrderListRows(db, tenantId, parts.date, regionId, false, period)
 
-  if (rows.length === 0) return { pdf: null, orderCount: 0, filename: `order-list-${parts.date}.pdf` }
+  const filename = `order-list-${parts.date}${period ? `-${period}` : ''}.pdf`
+  if (rows.length === 0) return { pdf: null, orderCount: 0, filename }
 
   const fontBytes = await loadOrderPdfFont(env.DOCS_BUCKET)
   const pdf = await renderOrderListPdf({
@@ -220,7 +224,7 @@ export async function renderPendingOrderList(env: Env, tenantId: string, regionI
     businessDate: parts.date,
     orders: rows,
   }, { fontBytes })
-  return { pdf, orderCount: rows.length, filename: `order-list-${parts.date}.pdf` }
+  return { pdf, orderCount: rows.length, filename }
 }
 
 /** Explicit user-requested report delivery; never changes per-order notification state. */

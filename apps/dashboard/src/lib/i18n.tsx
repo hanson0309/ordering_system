@@ -5,6 +5,8 @@ export type Language = 'zh' | 'en'
 const translations: Record<Language, Record<string, string>> = {
   zh: {
     'Order date (Malaysia time)': '下单日期（马来西亚时间）',
+    'Order meal period': '订单餐次',
+    'All meals': '全部餐次',
     'All dates': '全部日期',
     'Custom range': '指定日期范围',
     'Start date': '开始日期',
@@ -133,6 +135,8 @@ const translations: Record<Language, Record<string, string>> = {
     'WhatsApp accepted the order list.': 'WhatsApp accepted the order list.',
     'Order list retry failed. Check the WhatsApp configuration and report status.': 'Order list retry failed. Check the WhatsApp configuration and report status.',
     'Order date (Malaysia time)': 'Order date (Malaysia time)',
+    'Order meal period': 'Order meal period',
+    'All meals': 'All meals',
     'All dates': 'All dates',
     'Custom range': 'Custom range',
     'Start date': 'Start date',

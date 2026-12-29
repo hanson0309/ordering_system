@@ -55,6 +55,7 @@ export interface DashboardSummary {
 
 export type DashboardAnalyticsPeriod = 'today' | 'week' | 'month'
 export type DashboardOrderDateScope = 'today' | 'all' | 'range'
+export type DashboardOrderListMealPeriod = 'all' | 'lunch' | 'dinner'
 
 export interface CloudflareStorageUsage {
   checkedAt: string
@@ -443,8 +444,11 @@ export function sendDashboardOrderListNow(regionId?: string | null) {
   return request<{ sent: true; orderCount: number }>(`/dashboard/orders/order-list/send-now${suffix}`, { method: 'POST' })
 }
 
-export function getDashboardOrderListDownloadUrl(regionId?: string | null) {
-  const suffix = regionId ? `?regionId=${encodeURIComponent(regionId)}` : ''
+export function getDashboardOrderListDownloadUrl(regionId?: string | null, period: DashboardOrderListMealPeriod = 'all') {
+  const query = new URLSearchParams()
+  if (regionId) query.set('regionId', regionId)
+  if (period !== 'all') query.set('period', period)
+  const suffix = query.toString() ? `?${query.toString()}` : ''
   return `/api/dashboard/orders/order-list/pdf${suffix}`
 }
 

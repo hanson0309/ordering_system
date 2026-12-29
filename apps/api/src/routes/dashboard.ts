@@ -840,7 +840,10 @@ dashboardRoutes.get('/orders/order-list/pdf', async (c) => {
   const tenantId = c.get('tenant').tenantId
   const region = await resolveRegion(c)
   if (region === false) return c.json({ error: 'not_found' }, 404)
-  const result = await renderPendingOrderList(c.env, tenantId, region?.id)
+  const requestedPeriod = c.req.query('period')
+  if (requestedPeriod && requestedPeriod !== 'lunch' && requestedPeriod !== 'dinner') return c.json({ error: 'invalid_period' }, 400)
+  const period = requestedPeriod === 'lunch' || requestedPeriod === 'dinner' ? requestedPeriod : undefined
+  const result = await renderPendingOrderList(c.env, tenantId, region?.id, new Date(), period)
   if (!result) return c.json({ error: 'not_found' }, 404)
   if (!result.pdf) return c.json({ error: 'no_pending_orders' }, 409)
   return new Response(result.pdf, {
