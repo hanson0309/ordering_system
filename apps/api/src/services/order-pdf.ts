@@ -158,6 +158,7 @@ export interface OrderListPdfRow {
   items: Array<{
     productNameSnapshot: string
     quantity: number
+    period?: 'lunch' | 'dinner' | null
     optionsSnapshot?: Array<{ groupName: string; options: Array<{ optionName: string; quantity: number; unitPriceSen: number }> }> | null
   }>
 }
@@ -224,6 +225,34 @@ export function formatOrderListAddOns(order: Pick<OrderListPdfRow, 'items'>): st
   return addons.join('; ') || '-'
 }
 
+type OrderListPeriod = 'lunch' | 'dinner' | 'unknown'
+
+function orderListPeriodLabel(period: OrderListPeriod): string {
+  if (period === 'lunch') return 'LUNCH / 午餐'
+  if (period === 'dinner') return 'DINNER / 晚餐'
+  return 'UNASSIGNED / 未分时段'
+}
+
+function splitOrderListRowsByPeriod(rows: OrderListPdfRow[]): Array<{ period: OrderListPeriod; orders: OrderListPdfRow[] }> {
+  const buckets = new Map<OrderListPeriod, OrderListPdfRow[]>()
+  for (const order of rows) {
+    const itemsByPeriod = new Map<OrderListPeriod, OrderListPdfRow['items']>()
+    for (const item of order.items) {
+      const period = item.period === 'lunch' || item.period === 'dinner' ? item.period : 'unknown'
+      itemsByPeriod.set(period, [...(itemsByPeriod.get(period) ?? []), item])
+    }
+    if (!itemsByPeriod.size) itemsByPeriod.set('unknown', [])
+    for (const [period, items] of itemsByPeriod) {
+      const bucket = buckets.get(period) ?? []
+      bucket.push({ ...order, items })
+      buckets.set(period, bucket)
+    }
+  }
+  return (['lunch', 'dinner', 'unknown'] as OrderListPeriod[])
+    .filter((period) => buckets.has(period))
+    .map((period) => ({ period, orders: buckets.get(period)! }))
+}
+
 export async function renderOrderListPdf(data: { organizationName: string; businessDate: string; orders: OrderListPdfRow[] }, options: PdfRenderOptions = {}): Promise<Uint8Array> {
   const document = await PDFDocument.create()
   const { regular, bold } = await createFonts(document, options.fontBytes)
@@ -263,13 +292,20 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
     while (fittedSize > 2.8 && font.widthOfTextAtSize(value, fittedSize) > maxWidth) fittedSize -= 0.2
     page.drawText(value, { x, y, size: fittedSize, font, color })
   }
-  const drawPageHeader = (page: ReturnType<PDFDocument['addPage']>, regionName: string, pageNumber: number) => {
+  const labelWidth = 17
+  const contentWidth = cardWidth - labelWidth
+  const headerHeight = 17
+  const nameWidth = 46
+  const packetWidth = 29
+  const addOnsWidth = contentWidth - nameWidth - packetWidth
+  const drawPageHeader = (page: ReturnType<PDFDocument['addPage']>, regionName: string, pageNumber: number, period: OrderListPeriod, totalOrders: number) => {
     draw(page, data.organizationName, margin, pageHeight - margin - 2, 18, bold, textColor, 360)
     draw(page, `Order dispatch - ${data.businessDate}`, margin, pageHeight - margin - 24, 10, regular, muted, 330)
-    const totalText = `TOTAL ORDERS: ${data.orders.length}`
+    const totalText = `TOTAL ORDERS: ${totalOrders}`
     draw(page, totalText, pageWidth - margin - bold.widthOfTextAtSize(totalText, 11), pageHeight - margin - 15, 11, bold, dark)
     page.drawLine({ start: { x: margin, y: pageHeight - margin - 34 }, end: { x: pageWidth - margin, y: pageHeight - margin - 34 }, thickness: 1, color: rgb(0.73, 0.75, 0.79) })
-    draw(page, `REGION: ${regionName}`, margin, pageHeight - margin - 55, 12, bold, dark, pageWidth - margin * 2 - 70)
+    draw(page, `REGION: ${regionName}`, margin, pageHeight - margin - 55, 11, bold, dark, pageWidth - margin * 2 - 285)
+    draw(page, `PERIOD: ${orderListPeriodLabel(period)}`, margin + 250, pageHeight - margin - 55, 10, bold, dark, 220)
     draw(page, `Page ${pageNumber}`, pageWidth - margin - 44, pageHeight - margin - 55, 9, regular, muted)
   }
 
@@ -277,14 +313,7 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
     const x = margin + column * (cardWidth + cardGap)
     const top = pageHeight - margin - 74 - row * (cardHeight + cardGap)
     const y = top - cardHeight
-    const labelWidth = 17
     const contentX = x + labelWidth
-    const contentWidth = cardWidth - labelWidth
-    const headerHeight = 17
-    const rowHeight = 13
-    const nameWidth = 46
-    const packetWidth = 29
-    const addOnsWidth = contentWidth - nameWidth - packetWidth
     const headerY = y + cardHeight - headerHeight
 
     page.drawRectangle({ x, y, width: cardWidth, height: cardHeight, color: cardFill, borderColor: gridLine, borderWidth: 0.5 })
@@ -297,24 +326,25 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
     draw(page, 'Packet', contentX + nameWidth + 2, headerY + 4, 7, bold, rgb(1, 1, 1), packetWidth - 4)
     draw(page, 'Add-Ons', contentX + nameWidth + packetWidth + 3, headerY + 4, 7, bold, rgb(1, 1, 1), addOnsWidth - 6)
 
-    for (let index = 0; index < 14; index += 1) {
-      const rowY = headerY - (index + 1) * rowHeight
-      page.drawLine({ start: { x: contentX, y: rowY }, end: { x: x + cardWidth, y: rowY }, thickness: 0.35, color: gridLine })
-      page.drawLine({ start: { x: contentX + nameWidth, y: rowY }, end: { x: contentX + nameWidth, y: rowY + rowHeight }, thickness: 0.35, color: gridLine })
-      page.drawLine({ start: { x: contentX + nameWidth + packetWidth, y: rowY }, end: { x: contentX + nameWidth + packetWidth, y: rowY + rowHeight }, thickness: 0.35, color: gridLine })
-    }
-
-    for (let index = 0; index < ordersInCard.length; index += 1) {
-      const order = ordersInCard[index]
-      const rowY = headerY - (index + 1) * rowHeight
+    let cursor = headerY
+    for (const order of ordersInCard) {
+      const rowHeight = 13
+      const rowY = cursor - rowHeight
       const packetCount = order.items.reduce((total, item) => total + item.quantity, 0)
-      draw(page, order.customerName, contentX + 3, rowY + 3, 7, regular, textColor, nameWidth - 6)
-      draw(page, String(packetCount), contentX + nameWidth + 9, rowY + 3, 7, regular, textColor, packetWidth - 10)
-      drawFitted(page, formatOrderListAddOns(order), contentX + nameWidth + packetWidth + 3, rowY + 3, 7, regular, textColor, addOnsWidth - 6)
+      drawFitted(page, order.customerName, contentX + 3, cursor - 10, 7, regular, textColor, nameWidth - 6)
+      draw(page, String(packetCount), contentX + nameWidth + 9, cursor - 10, 7, regular, textColor)
+      drawFitted(page, formatOrderListAddOns(order), contentX + nameWidth + packetWidth + 3, cursor - 10, 7, regular, textColor, addOnsWidth - 6)
+      page.drawLine({ start: { x: contentX, y: rowY }, end: { x: x + cardWidth, y: rowY }, thickness: 0.35, color: gridLine })
+      page.drawLine({ start: { x: contentX + nameWidth, y: rowY }, end: { x: contentX + nameWidth, y: cursor }, thickness: 0.35, color: gridLine })
+      page.drawLine({ start: { x: contentX + nameWidth + packetWidth, y: rowY }, end: { x: contentX + nameWidth + packetWidth, y: cursor }, thickness: 0.35, color: gridLine })
+      cursor = rowY
+    }
+    for (const edge of [contentX, contentX + nameWidth, contentX + nameWidth + packetWidth, x + cardWidth]) {
+      page.drawLine({ start: { x: edge, y: headerY }, end: { x: edge, y }, thickness: 0.35, color: gridLine })
     }
   }
 
-  const drawAddonSummary = (regionName: string, orders: OrderListPdfRow[]) => {
+  const drawAddonSummary = (regionName: string, orders: OrderListPdfRow[], period: OrderListPeriod) => {
     const summary = summarizeOrderListAddOns(orders.flatMap((order) => order.items))
     if (!summary.free.length && !summary.paid.length) return
     const rowsPerColumn = 30
@@ -322,7 +352,7 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
     for (let index = 0; index < pageCount; index += 1) {
       pageNumber += 1
       const page = document.addPage([pageWidth, pageHeight])
-      drawPageHeader(page, regionName, pageNumber)
+      drawPageHeader(page, regionName, pageNumber, period, orders.length)
       draw(page, 'ADD-ON SUMMARY - ALL STORES', margin, pageHeight - margin - 82, 11, bold, dark, pageWidth - margin * 2)
       const top = pageHeight - margin - 106
       const gap = 18
@@ -338,7 +368,7 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
           const displayName = /^(?:[+\-]\s*|x\s+)/i.test(optionName)
             ? formatKitchenAddonDisplayName(optionName, 'ms')
             : optionName
-          drawFitted(page, `${displayName} x${entry.quantity}`, x + 7, rowY, 8, regular, textColor, columnWidth - 45)
+          drawFitted(page, displayName, x + 7, rowY, 8, regular, textColor, columnWidth - 45)
           draw(page, String(entry.quantity), x + columnWidth - 30, rowY, 8, bold, textColor, 23)
           page.drawLine({ start: { x, y: rowY - 4 }, end: { x: x + columnWidth, y: rowY - 4 }, thickness: 0.3, color: gridLine })
         })
@@ -349,33 +379,45 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
     }
   }
 
-  const groups = groupOrderListRows(data.orders)
-  if (groups.length === 0) {
+  const periodSections = splitOrderListRowsByPeriod(data.orders)
+  if (periodSections.length === 0) {
     const page = document.addPage([pageWidth, pageHeight])
-    drawPageHeader(page, 'No region', 1)
+    drawPageHeader(page, 'No region', 1, 'unknown', 0)
     draw(page, 'No pending orders', margin, pageHeight - margin - 88, 11, regular, muted)
   }
 
   let pageNumber = 0
-  for (const group of groups) {
-    drawAddonSummary(group.name, group.stores.flatMap((store) => store.orders))
-    const cards = group.stores.flatMap((store) => {
-      const cardsForStore: Array<{ name: string; orders: OrderListPdfRow[] }> = []
-      for (let start = 0; start < store.orders.length; start += 14) {
-        cardsForStore.push({ name: store.name, orders: store.orders.slice(start, start + 14) })
-      }
-      return cardsForStore
-    })
+  for (const section of periodSections) {
+    const groups = groupOrderListRows(section.orders)
+    for (const group of groups) {
+      drawAddonSummary(group.name, group.stores.flatMap((store) => store.orders), section.period)
+      const cards = group.stores.flatMap((store) => {
+        const cardsForStore: Array<{ name: string; orders: OrderListPdfRow[] }> = []
+        let current: OrderListPdfRow[] = []
+        let usedHeight = 0
+        for (const order of store.orders) {
+          const height = 13
+          if (current.length && usedHeight + height > cardHeight - headerHeight) {
+            cardsForStore.push({ name: store.name, orders: current })
+            current = []
+            usedHeight = 0
+          }
+          current.push(order)
+          usedHeight += height
+        }
+        if (current.length) cardsForStore.push({ name: store.name, orders: current })
+        return cardsForStore
+      })
 
-    for (let start = 0; start < cards.length; start += cardsPerPage) {
-      pageNumber += 1
-      const page = document.addPage([pageWidth, pageHeight])
-      drawPageHeader(page, group.name, pageNumber)
-      for (const [index, card] of cards.slice(start, start + cardsPerPage).entries()) {
-        drawCard(page, card.name, card.orders, index % columnCount, Math.floor(index / columnCount))
+      for (let start = 0; start < cards.length; start += cardsPerPage) {
+        pageNumber += 1
+        const page = document.addPage([pageWidth, pageHeight])
+        drawPageHeader(page, group.name, pageNumber, section.period, section.orders.length)
+        for (const [index, card] of cards.slice(start, start + cardsPerPage).entries()) {
+          drawCard(page, card.name, card.orders, index % columnCount, Math.floor(index / columnCount))
+        }
       }
     }
-
   }
 
   return document.save()

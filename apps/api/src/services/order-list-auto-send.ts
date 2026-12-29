@@ -30,6 +30,7 @@ async function loadAccountPeriodOrders(db: Db, accountUserId: string, date: stri
         productNameSnapshot: orderItems.productNameSnapshot,
         unitPriceSenSnapshot: orderItems.unitPriceSenSnapshot,
         quantity: orderItems.quantity,
+        period: preparationPeriod(),
         optionsSnapshot: orderItems.optionsSnapshot,
       },
     }).from(orderItems)

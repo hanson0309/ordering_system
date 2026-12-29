@@ -116,6 +116,10 @@ function preparationDate() {
   return sql<string>`coalesce(${orderItems.preparationDateSnapshot}, ${orderItems.serviceDateSnapshot}, date(${orders.createdAt}, 'unixepoch', '+8 hours'))`
 }
 
+function preparationPeriod() {
+  return sql<'lunch' | 'dinner' | null>`case when ${orderItems.preparationDateSnapshot} is not null then ${orderItems.preparationPeriodSnapshot} else coalesce(${orderItems.servicePeriodSnapshot}, ${branches.deliveryPeriod}) end`
+}
+
 async function loadOrderListRows(db: Db, tenantId: string, date: string, regionId?: string, pendingOnly = false) {
   const rows = await db.select({
     id: orders.id, orderNumber: orders.orderNumber, createdAt: orders.createdAt,
@@ -124,6 +128,7 @@ async function loadOrderListRows(db: Db, tenantId: string, date: string, regionI
     item: {
       productNameSnapshot: orderItems.productNameSnapshot,
       quantity: orderItems.quantity,
+      period: preparationPeriod(),
       optionsSnapshot: orderItems.optionsSnapshot,
     },
   }).from(orderItems)

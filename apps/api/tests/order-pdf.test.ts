@@ -142,6 +142,34 @@ describe('order PDF formatting', () => {
     }
   })
 
+  it('separates downloaded order lists into lunch and dinner sections', async () => {
+    const drawSpy = vi.spyOn(PDFPage.prototype, 'drawText')
+    try {
+      await renderOrderListPdf({
+        organizationName: 'Wonderful',
+        businessDate: '2026-12-30',
+        orders: [{
+          orderNumber: 'ORD-MIXED-PERIODS',
+          createdAt: new Date(),
+          customerName: 'Customer',
+          customerPhone: '0123456789',
+          totalSen: 1600,
+          regionName: 'UPM',
+          branchName: 'K10',
+          items: [
+            { productNameSnapshot: 'Lunch meal', quantity: 1, period: 'lunch' },
+            { productNameSnapshot: 'Dinner meal', quantity: 1, period: 'dinner' },
+          ],
+        }],
+      })
+      const drawnText = drawSpy.mock.calls.map(([text]) => String(text))
+      expect(drawnText.some((text) => text.includes('PERIOD: LUNCH'))).toBe(true)
+      expect(drawnText.some((text) => text.includes('PERIOD: DINNER'))).toBe(true)
+    } finally {
+      drawSpy.mockRestore()
+    }
+  })
+
   it('combines add-on totals across stores into one region summary page', async () => {
     const orders = Array.from({ length: 20 }, (_, index) => ({
       orderNumber: `ORD-SUMMARY-${index}`,
