@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or } from 'drizzle-orm'
+import { and, eq, inArray, isNull, like, or } from 'drizzle-orm'
 import { branches, customers, orderItems, orders, notificationJobs, products } from '../db/schema'
 import { scoped } from '../repositories/scoped'
 import { newId } from '../lib/id'
@@ -32,8 +32,21 @@ export class OrderValidationError extends Error {
   constructor(message: string, public cutoffAt?: Date) { super(message) }
 }
 
-function generateOrderNumber(): string {
-  return `ORD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+async function generateOrderNumber(db: Db, tenantId: string, now: Date): Promise<string> {
+  const date = getMalaysiaDate(now).replaceAll('-', '')
+  const prefix = `ORD-${date}-`
+  const existing = await db
+    .select({ orderNumber: orders.orderNumber })
+    .from(orders)
+    .where(scoped(orders, tenantId, like(orders.orderNumber, `${prefix}%`)))
+
+  let highest = 0
+  for (const row of existing) {
+    const match = row.orderNumber.match(new RegExp(`^${prefix}(\\d+)$`))
+    if (match) highest = Math.max(highest, Number(match[1]))
+  }
+
+  return `${prefix}${String(highest + 1).padStart(3, '0')}`
 }
 
 /**
@@ -184,9 +197,9 @@ export async function createOrder(
   const mealPeriods = new Set([...scheduleByItem.values()].map((item) => item.servicePeriod).filter(Boolean))
   const preparationPeriod = branch?.deliveryPeriod ?? (mealPeriods.size === 1 ? [...mealPeriods][0] : null)
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 10; attempt++) {
     const orderId = newId('order')
-    const orderNumber = generateOrderNumber()
+    const orderNumber = await generateOrderNumber(db, tenantId, now)
 
     const orderInsert = db.insert(orders).values({
       id: orderId,

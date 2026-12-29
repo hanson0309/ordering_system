@@ -110,6 +110,28 @@ describe('public order creation', () => {
     expect(rows).toHaveLength(1)
   })
 
+  it('generates date-based sequential order numbers for new orders', async () => {
+    const tenant = await createTenant('NE', 'order-number-format')
+    const productId = await createProduct(tenant, { priceSen: 1000 })
+
+    const first = await postPublicOrder('order-number-format', {
+      idempotencyKey: 'order-number-format-1',
+      customer: { name: 'Ali', phone: '0123000001' },
+      items: [{ productId, quantity: 1 }],
+    })
+    const second = await postPublicOrder('order-number-format', {
+      idempotencyKey: 'order-number-format-2',
+      customer: { name: 'Bob', phone: '0123000002' },
+      items: [{ productId, quantity: 1 }],
+    })
+
+    const firstNumber = (await first.json<{ orderNumber: string }>()).orderNumber
+    const secondNumber = (await second.json<{ orderNumber: string }>()).orderNumber
+    const datePrefix = `ORD-${getMalaysiaDate(new Date()).replaceAll('-', '')}-`
+    expect(firstNumber).toBe(`${datePrefix}001`)
+    expect(secondNumber).toBe(`${datePrefix}002`)
+  })
+
   it('creates order_items and a pending notification_job atomically with the order', async () => {
     const tenant = await createTenant('NE', 'order-test-7')
     const productId = await createProduct(tenant, { name: 'Gadget', priceSen: 2000 })
