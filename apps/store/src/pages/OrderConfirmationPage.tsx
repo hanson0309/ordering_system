@@ -1,11 +1,10 @@
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { formatSen, type CreateOrderResponse } from '../lib/api'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
-import { getStoreUrlBase } from '../lib/storePath'
 
 export default function OrderConfirmationPage() {
-  const { slug, regionSlug, locationSlug } = useParams<{ slug: string; regionSlug?: string; locationSlug?: string }>()
-  const storeUrlBase = getStoreUrlBase(slug, regionSlug, locationSlug)
+  const { slug, regionSlug } = useParams<{ slug: string; regionSlug?: string; locationSlug?: string }>()
+  const regionUrl = slug && regionSlug ? `/${slug}/menu/${regionSlug}` : '/'
   const order = useLocation().state as CreateOrderResponse | null
   const { t, language } = useLanguage()
   const mealDate = (date: string | null) => date
@@ -30,7 +29,7 @@ export default function OrderConfirmationPage() {
         <div className="mt-4 space-y-1 text-sm"><p>{t('Items subtotal')}: {formatSen(order.totalSen - order.deliveryFeeSen)}</p>{order.deliveryFeeSen > 0 && <p>{t('Delivery fee')} · {order.pricingRuleName}: {formatSen(order.deliveryFeeSen)}</p>}<p className="pt-1 text-lg font-semibold">{t('Total')}: {formatSen(order.totalSen)}</p></div>
         <p className="mt-4 text-sm text-emerald-700">{t('Payment receipt uploaded')}</p>
       </> : <p className="mt-4 text-sm text-slate-500">{t('The order has been submitted. Keep the store contact details for confirmation.')}</p>}
-      <Link to={storeUrlBase} className="mt-7 inline-flex rounded-xl bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white">{t('Continue ordering')}</Link>
+      <Link to={regionUrl} className="mt-7 inline-flex rounded-xl bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white">{t('Continue ordering')}</Link>
     </section>
   </div>
 }
