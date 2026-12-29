@@ -10,6 +10,38 @@ import { addonSelectionTotal, getSelectedAddonCounts } from '../lib/addons'
 import { saveOrderHistory } from '../lib/orderHistory'
 function newIdempotencyKey(): string { return crypto.randomUUID() }
 
+type CustomerProfile = { name: string; phone: string }
+
+function customerProfileStorageKey(tenantSlug: string | undefined) {
+  return tenantSlug ? `customer-profile:v1:${tenantSlug}` : null
+}
+
+function readCustomerProfile(tenantSlug: string | undefined): CustomerProfile {
+  const key = customerProfileStorageKey(tenantSlug)
+  if (!key) return { name: '', phone: '' }
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return { name: '', phone: '' }
+    const parsed = JSON.parse(raw) as Partial<CustomerProfile>
+    return {
+      name: typeof parsed.name === 'string' ? parsed.name : '',
+      phone: typeof parsed.phone === 'string' ? parsed.phone.replace(/\D/g, '').slice(0, 11) : '',
+    }
+  } catch {
+    return { name: '', phone: '' }
+  }
+}
+
+function saveCustomerProfile(tenantSlug: string | undefined, profile: CustomerProfile) {
+  const key = customerProfileStorageKey(tenantSlug)
+  if (!key) return
+  try { localStorage.setItem(key, JSON.stringify(profile)) } catch { /* storage may be unavailable */ }
+}
+
+function isValidMalaysianMobile(phone: string) {
+  return /^01[1-9]\d{7,8}$/.test(phone)
+}
+
 type CartOrderDetailsProps = Pick<ReturnType<typeof useCart>, 'lines' | 'setQuantity' | 'removeItem' | 'subtotalSen' | 'deliveryFeeSen' | 'pricingRuleName' | 'totalSen'> & {
   t: ReturnType<typeof useLanguage>['t']
 }
@@ -42,16 +74,23 @@ export default function CartPage() {
   const navigate = useNavigate()
   const { lines, setQuantity, removeItem, totalSen, subtotalSen, deliveryFeeSen, pricingRuleName, clear } = useCart()
   const { t, language } = useLanguage()
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
+  const [name, setName] = useState(() => readCustomerProfile(slug).name)
+  const [phone, setPhone] = useState(() => readCustomerProfile(slug).phone)
   const [receipt, setReceipt] = useState<File | null>(null)
   const [store, setStore] = useState<StoreInfo | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [idempotencyKey] = useState(newIdempotencyKey)
   const storeSlug = storePath
+  const validPhone = isValidMalaysianMobile(phone)
+  const phoneError = phone.length > 0 && !validPhone
   useEffect(() => { if (storePath) void getStore(storePath).then(setStore).catch(() => setStore(null)) }, [storePath])
-  const canSubmit = !submitting && lines.length > 0 && name.length > 0 && phone.trim().length > 0 && receipt !== null
+  useEffect(() => {
+    const profile = readCustomerProfile(slug)
+    setName(profile.name)
+    setPhone(profile.phone)
+  }, [slug])
+  const canSubmit = !submitting && lines.length > 0 && name.length > 0 && validPhone && receipt !== null
   const bankInfo = store?.businessInfo
   const hasBankInfo = Boolean(bankInfo?.bankName || bankInfo?.bankAccountNumber || bankInfo?.bankAccountName)
 
@@ -72,7 +111,7 @@ export default function CartPage() {
     try {
       const order = await submitOrder(storeSlug, {
         idempotencyKey,
-        customer: { name, phone: phone.trim() },
+        customer: { name, phone },
         items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity, serviceDate: line.product.serviceDate ?? undefined, options: line.options })),
       }, receipt!)
       if (slug && regionSlug && locationSlug) saveOrderHistory(slug, order, { regionSlug, locationSlug })
@@ -98,7 +137,11 @@ export default function CartPage() {
               <input
                 required
                 value={name}
-                onChange={(event) => setName(event.target.value.replace(/[^A-Za-z]/g, '').slice(0, 3))}
+                onChange={(event) => {
+                  const nextName = event.target.value.replace(/[^A-Za-z]/g, '').slice(0, 3)
+                  setName(nextName)
+                  saveCustomerProfile(slug, { name: nextName, phone })
+                }}
                 maxLength={3}
                 spellCheck={false}
                 className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100"
@@ -107,7 +150,24 @@ export default function CartPage() {
             </label>
             <label className="text-sm font-medium">
               {t('Phone number')}
-              <input required value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={20} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100" placeholder={t('e.g. 0123456789')} />
+              <input
+                required
+                type="tel"
+                inputMode="numeric"
+                pattern="01[1-9][0-9]{7,8}"
+                value={phone}
+                onChange={(event) => {
+                  const nextPhone = event.target.value.replace(/\D/g, '').slice(0, 11)
+                  setPhone(nextPhone)
+                  saveCustomerProfile(slug, { name, phone: nextPhone })
+                }}
+                maxLength={11}
+                aria-invalid={phoneError}
+                aria-describedby={phoneError ? 'phone-error' : undefined}
+                className={`mt-2 w-full rounded-xl border px-3 py-2.5 font-normal outline-none focus:ring-2 ${phoneError ? 'border-red-400 focus:border-red-500 focus:ring-red-100' : 'border-slate-300 focus:border-amber-500 focus:ring-amber-100'}`}
+                placeholder={t('e.g. 0123456789')}
+              />
+              {phoneError && <p id="phone-error" role="alert" className="mt-1 text-xs text-red-600">{t('Enter a valid Malaysian mobile number starting with 011 to 019, with 10 or 11 digits.')}</p>}
             </label>
           </div>
         </section>

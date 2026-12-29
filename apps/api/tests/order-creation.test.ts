@@ -47,6 +47,47 @@ describe('public order creation', () => {
     }
   })
 
+  it('accepts only Malaysian mobile numbers beginning with 011–019 and 10 or 11 digits', async () => {
+    const tenant = await createTenant('Phone validation', 'order-phone-validation')
+    const productId = await createProduct(tenant)
+
+    for (const [index, phone] of [
+      '0111234567',
+      '01212345678',
+      '0131234567',
+      '01412345678',
+      '0151234567',
+      '01612345678',
+      '0171234567',
+      '01812345678',
+      '0191234567',
+    ].entries()) {
+      const response = await postPublicOrder('order-phone-validation', {
+        idempotencyKey: `valid-phone-${index}`,
+        customer: { name: 'Ali', phone },
+        items: [{ productId, quantity: 1 }],
+      })
+      expect(response.status, phone).toBe(201)
+    }
+
+    for (const [index, phone] of [
+      '0101234567',
+      '0201234567',
+      '011123456',
+      '011123456789',
+      '011123456a',
+      ' 0111234567',
+    ].entries()) {
+      const response = await postPublicOrder('order-phone-validation', {
+        idempotencyKey: `invalid-phone-${index}`,
+        customer: { name: 'Ali', phone },
+        items: [{ productId, quantity: 1 }],
+      })
+      expect(response.status, phone).toBe(400)
+      await expect(response.json()).resolves.toEqual({ error: 'invalid_input' })
+    }
+  })
+
   it('keeps the name entered for each order even when a phone number is reused', async () => {
     const tenant = await createTenant('NE', 'order-name-returning')
     const productId = await createProduct(tenant)

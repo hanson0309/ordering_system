@@ -233,7 +233,9 @@ const createOrderSchema = z.object({
   idempotencyKey: z.string().min(1).max(100),
   customer: z.object({
     name: z.string().regex(/^[A-Za-z]{1,3}$/),
-    phone: z.string().min(7).max(20),
+    // Malaysian mobile numbers accepted by the storefront must begin with
+    // 011–019 and contain exactly 10 or 11 digits in total.
+    phone: z.string().regex(/^01[1-9]\d{7,8}$/),
   }),
   items: z
     .array(

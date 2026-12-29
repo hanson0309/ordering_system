@@ -216,7 +216,7 @@ describe('payment QR and receipt uploads', () => {
       const [location] = await db().select().from(branches).where(eq(branches.tenantId, fixture.tenant)).limit(1)
       const created = await postPublicOrder(`${fixture.slug}/${location.slug}`, {
         idempotencyKey: `${fixture.slug}-order`,
-        customer: { name: 'Ren', phone: `01${fixture.tenant.slice(-8)}` },
+        customer: { name: 'Ren', phone: '0123456789' },
         items: [{ productId: product, quantity: 1 }],
       })
       const { orderId } = await created.json<{ orderId: string }>()
