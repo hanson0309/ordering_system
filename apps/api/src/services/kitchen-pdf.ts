@@ -2,7 +2,7 @@ import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib'
 import { formatMalaysiaDateTime } from './order-pdf'
 import { prepareKitchenPrintPeriod } from './kitchen-print-layout'
-import { kitchenIssueLabels, type KitchenLine, type KitchenReport, type KitchenReportLanguage } from '../../../../shared/kitchen'
+import { formatKitchenAddonDisplayName, kitchenIssueLabels, type KitchenLine, type KitchenReport, type KitchenReportLanguage } from '../../../../shared/kitchen'
 
 /** Compact monochrome preparation sheet: period summary above three columns of store tables. */
 export async function renderKitchenPdf(
@@ -90,7 +90,7 @@ export async function renderKitchenPdf(
     ]
     const panelRows = view.panels.map((entries) => entries.length ? entries.flatMap((entry) => {
       const price = entry.unitPriceSen === null ? text(' / 价格未记录', ' / price unknown', ' / harga tidak diketahui') : entry.unitPriceSen > 0 ? ' -> RM' + (entry.unitPriceSen / 100).toFixed(2) : ''
-      const label = entry.name + price + (entry.category === null ? text(' *待归类', ' *unclassified', ' *belum dikelaskan') : '')
+      const label = (entry.category === 'other' ? formatKitchenAddonDisplayName(entry.name, language) : entry.name) + price + (entry.category === null ? text(' *待归类', ' *unclassified', ' *belum dikelaskan') : '')
       return wrap(label, columnWidth - 40, 8.3).map((value, index) => ({ label: value, quantity: index === 0 ? String(entry.quantity) : '' }))
     }) : [{ label: text('无', 'None', 'Tiada'), quantity: '0' }])
     const perSummaryPage = 22
@@ -145,7 +145,7 @@ export async function renderKitchenPdf(
         const details: string[] = []
         for (const item of order.lines) {
           details.push(item.productName + ' x ' + item.quantity)
-          for (const addon of item.addons) details.push('+ ' + addon.name + ' x ' + addon.quantity)
+          for (const addon of item.addons) details.push(formatKitchenAddonDisplayName(addon.name, language) + ' x ' + addon.quantity)
           if (item.issues.length) details.push('* ' + item.issues.map((issue) => kitchenIssueLabels[issue]?.[language] ?? issue).join('; '))
         }
         return {

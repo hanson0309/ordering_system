@@ -12,7 +12,7 @@ import * as kitchenPdf from '../src/services/kitchen-pdf'
 import * as orderPdf from '../src/services/order-pdf'
 import * as notifications from '../src/services/notifications'
 import { addMembership, createCustomer, createOrder, createProduct, createRegion, createTenant, createUser, db, loginAndGetCookie, SELF } from './helpers'
-import { kitchenIssueLabels, kitchenLabels, type KitchenLine, type KitchenReport } from '../../../shared/kitchen'
+import { formatKitchenAddonDisplayName, kitchenIssueLabels, kitchenLabels, type KitchenLine, type KitchenReport } from '../../../shared/kitchen'
 
 const date = '2026-12-03'
 function line(overrides: Partial<KitchenLine> = {}): KitchenLine {
@@ -51,6 +51,13 @@ describe('kitchen quantity rules', () => {
     }
     expect(resolveAddonKitchenCategory('Anything', 'Drinks (max 1)', null)).toBe('drink')
     expect(resolveAddonKitchenCategory('+ Rice', 'Extras', 'other')).toBe('other')
+  })
+
+  it('formats kitchen add-on labels without duplicated symbols and names less rice clearly', () => {
+    expect(formatKitchenAddonDisplayName('+ Rice', 'ms')).toBe('+ Rice')
+    expect(formatKitchenAddonDisplayName('- Rice', 'ms')).toBe('Kurang nasi')
+    expect(formatKitchenAddonDisplayName('x Capsicum', 'ms')).toBe('x Capsicum')
+    expect(formatKitchenAddonDisplayName('Extra meat', 'ms')).toBe('+ Extra meat')
   })
 
   it('counts meal portions separately from rice sizes, boxes and drinks, preserving unknowns', () => {
@@ -234,7 +241,11 @@ describe('kitchen report and snapshots', () => {
 
   it('prints one compact sheet per period while omitting historical remarks', async () => {
     const lines = [
-      { ...line({ customerName: 'Jes', orderNumber: 'ORD-MY8O47SR-S0DO' }), remark: 'No onion' },
+      { ...line({ customerName: 'Jes', orderNumber: 'ORD-MY8O47SR-S0DO', addons: [
+        { name: '+ Rice', groupName: 'Add-ons', category: 'rice_small', quantity: 1, unitPriceSen: 0 },
+        { name: '- Rice', groupName: 'Add-ons', category: 'other', quantity: 1, unitPriceSen: 0 },
+        { name: 'x Capsicum', groupName: 'Add-ons', category: 'other', quantity: 1, unitPriceSen: 0 },
+      ] }), remark: 'No onion' },
       { ...line({ id: 'pm', orderId: 'pm', period: 'dinner' }), remark: 'Call on arrival' },
       line({ id: 'unknown', orderId: 'unknown', period: null, category: null, issues: ['unknown_period', 'unclassified_product'] }),
     ]
@@ -247,6 +258,12 @@ describe('kitchen report and snapshots', () => {
       expect(drawnText).toContain('Jes')
       expect(drawnText).toContain('Nasi besar (tambah)')
       expect(drawnText).toContain('Nasi kecil (tambah)')
+      expect(drawnText).toContain('+ Rice x 1')
+      expect(drawnText).toContain('Kurang nasi x 1')
+      expect(drawnText).toContain('x Capsicum x 1')
+      expect(drawnText).not.toContain('+ + Rice')
+      expect(drawnText).not.toContain('+ - Rice')
+      expect(drawnText).not.toContain('+ x Capsicum')
       expect(drawnText).not.toContain('ORD-MY8O47SR-S0DO')
       expect(drawnText).not.toContain('No onion')
       expect(drawnText).not.toContain('Call on arrival')

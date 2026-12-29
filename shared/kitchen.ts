@@ -7,6 +7,20 @@ export type KitchenPeriod = 'lunch' | 'dinner'
 export type KitchenPeriodFilter = KitchenPeriod | 'all'
 export type KitchenReportLanguage = 'en' | 'zh' | 'ms'
 
+/**
+ * Formats an add-on name for kitchen-facing output without duplicating the
+ * symbol already present in the option name. The stored order snapshot stays
+ * unchanged; this only affects printed/dashboard labels.
+ */
+export function formatKitchenAddonDisplayName(name: string, language: KitchenReportLanguage = 'en'): string {
+  const value = name.trim().replace(/\s+/g, ' ')
+  if (/^-\s*rice$/i.test(value)) return language === 'zh' ? '少饭' : language === 'ms' ? 'Kurang nasi' : 'Less rice'
+  if (/^\+/.test(value)) return '+ ' + value.replace(/^(?:\+\s*)+/, '')
+  if (/^x\s*/i.test(value)) return 'x ' + value.replace(/^(?:x\s*)+/i, '')
+  if (/^-\s*/.test(value)) return '- ' + value.replace(/^(?:-\s*)+/, '')
+  return '+ ' + value
+}
+
 export const kitchenLabels: Record<KitchenCategory | 'unclassified', { zh: string; en: string; ms: string; unit: string }> = {
   meal: { zh: '餐盒总份数', en: 'Meal boxes', ms: 'Kotak makanan', unit: '份' },
   rice_large: { zh: '加大饭', en: 'Large rice (extra)', ms: 'Nasi besar (tambah)', unit: '份' },
