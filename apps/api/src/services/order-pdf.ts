@@ -1,5 +1,6 @@
 import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib'
+import { formatKitchenAddonDisplayName } from '../../../../shared/kitchen'
 
 export const ORDER_PDF_FONT_KEY = 'system/fonts/Deng.ttf'
 
@@ -212,7 +213,13 @@ export function groupOrderListRows(rows: OrderListPdfRow[]): RegionOrderListGrou
 
 export function formatOrderListAddOns(order: Pick<OrderListPdfRow, 'items'>): string {
   const addons = order.items.flatMap((item) => item.optionsSnapshot?.flatMap((group) =>
-    group.options.map((option) => `${group.groupName}: ${option.optionName} x${option.quantity * item.quantity}`),
+    group.options.map((option) => {
+      const optionName = option.optionName.trim().replace(/\s+/g, ' ')
+      const displayName = /^(?:[+\-]\s*|x\s+)/i.test(optionName)
+        ? formatKitchenAddonDisplayName(optionName, 'ms')
+        : optionName
+      return `${displayName} x${option.quantity * item.quantity}`
+    }),
   ) ?? [])
   return addons.join('; ') || '-'
 }
@@ -245,6 +252,16 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
   }
   const draw = (page: ReturnType<PDFDocument['addPage']>, text: string, x: number, y: number, size: number, font = regular, color = textColor, maxWidth?: number) => {
     page.drawText(maxWidth === undefined ? safeText(text) : truncate(text, maxWidth, size, font), { x, y, size, font, color })
+  }
+  const drawFitted = (page: ReturnType<PDFDocument['addPage']>, text: string, x: number, y: number, size: number, font = regular, color = textColor, maxWidth?: number) => {
+    const value = safeText(text)
+    if (maxWidth === undefined || font.widthOfTextAtSize(value, size) <= maxWidth) {
+      page.drawText(value, { x, y, size, font, color })
+      return
+    }
+    let fittedSize = size
+    while (fittedSize > 2.8 && font.widthOfTextAtSize(value, fittedSize) > maxWidth) fittedSize -= 0.2
+    page.drawText(value, { x, y, size: fittedSize, font, color })
   }
   const drawPageHeader = (page: ReturnType<PDFDocument['addPage']>, regionName: string, pageNumber: number) => {
     draw(page, data.organizationName, margin, pageHeight - margin - 2, 18, bold, textColor, 360)
@@ -293,7 +310,7 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
       const packetCount = order.items.reduce((total, item) => total + item.quantity, 0)
       draw(page, order.customerName, contentX + 3, rowY + 3, 7, regular, textColor, nameWidth - 6)
       draw(page, String(packetCount), contentX + nameWidth + 9, rowY + 3, 7, regular, textColor, packetWidth - 10)
-      draw(page, formatOrderListAddOns(order), contentX + nameWidth + packetWidth + 3, rowY + 3, 7, regular, textColor, addOnsWidth - 6)
+      drawFitted(page, formatOrderListAddOns(order), contentX + nameWidth + packetWidth + 3, rowY + 3, 7, regular, textColor, addOnsWidth - 6)
     }
   }
 
@@ -317,7 +334,11 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
         draw(page, title, x + 7, top - 13, 9, bold, rgb(1, 1, 1), columnWidth - 14)
         slice.forEach((entry, rowIndex) => {
           const rowY = top - 34 - rowIndex * 13
-          draw(page, `${entry.groupName}: ${entry.optionName}`, x + 7, rowY, 8, regular, textColor, columnWidth - 45)
+          const optionName = entry.optionName.trim().replace(/\s+/g, ' ')
+          const displayName = /^(?:[+\-]\s*|x\s+)/i.test(optionName)
+            ? formatKitchenAddonDisplayName(optionName, 'ms')
+            : optionName
+          drawFitted(page, `${displayName} x${entry.quantity}`, x + 7, rowY, 8, regular, textColor, columnWidth - 45)
           draw(page, String(entry.quantity), x + columnWidth - 30, rowY, 8, bold, textColor, 23)
           page.drawLine({ start: { x, y: rowY - 4 }, end: { x: x + columnWidth, y: rowY - 4 }, thickness: 0.3, color: gridLine })
         })

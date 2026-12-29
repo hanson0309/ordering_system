@@ -36,7 +36,20 @@ describe('order PDF formatting', () => {
   it('formats only actual add-ons for the Add-Ons cell', () => {
     expect(formatOrderListAddOns({
       items: [{ productNameSnapshot: 'Nasi Lemak', quantity: 2, optionsSnapshot: [{ groupName: 'Drink', options: [{ optionName: '100 Plus', quantity: 1, unitPriceSen: 300 }] }] }],
-    } as any)).toBe('Drink: 100 Plus x2')
+    } as any)).toBe('100 Plus x2')
+  })
+
+  it('shows every add-on without the group prefix', () => {
+    const value = formatOrderListAddOns({
+      items: [{ productNameSnapshot: 'Nasi Lemak', quantity: 1, optionsSnapshot: [{ groupName: 'Add-ons', options: [
+        { optionName: '+ Kuah', quantity: 1, unitPriceSen: 0 },
+        { optionName: '+ Rice', quantity: 1, unitPriceSen: 0 },
+        { optionName: '- Rice', quantity: 1, unitPriceSen: 0 },
+      ] }] }],
+    } as any)
+
+    expect(value).toBe('+ Kuah x1; + Rice x1; Kurang nasi x1')
+    expect(value).not.toContain('Add-ons:')
   })
 
   it('shows a dash when an order has no actual add-ons', () => {
@@ -96,6 +109,37 @@ describe('order PDF formatting', () => {
     }))
 
     expect(document.getPageCount()).toBe(2)
+  })
+
+  it('draws the complete add-on list without an ellipsis', async () => {
+    const drawSpy = vi.spyOn(PDFPage.prototype, 'drawText')
+    try {
+      const addOns = '+ Kuah x1; + Rice x1; Kurang nasi x1; x Capsicum x1'
+      await renderOrderListPdf({
+        organizationName: 'Wonderful',
+        businessDate: '2026-11-27',
+        orders: [{
+          orderNumber: 'ORD-ADDON-COMPLETE',
+          createdAt: new Date(),
+          customerName: 'Customer',
+          customerPhone: '0123456789',
+          totalSen: 1600,
+          regionName: 'UPM',
+          branchName: 'K10 Morning',
+          items: [{ productNameSnapshot: 'Noodles', quantity: 1, optionsSnapshot: [{ groupName: 'Add-ons', options: [
+            { optionName: '+ Kuah', quantity: 1, unitPriceSen: 0 },
+            { optionName: '+ Rice', quantity: 1, unitPriceSen: 0 },
+            { optionName: '- Rice', quantity: 1, unitPriceSen: 0 },
+            { optionName: 'x Capsicum', quantity: 1, unitPriceSen: 0 },
+          ] }] }],
+        }],
+      })
+      const drawnText = drawSpy.mock.calls.map(([text]) => String(text))
+      expect(drawnText).toContain(addOns)
+      expect(drawnText.some((text) => text.includes('...'))).toBe(false)
+    } finally {
+      drawSpy.mockRestore()
+    }
   })
 
   it('combines add-on totals across stores into one region summary page', async () => {
