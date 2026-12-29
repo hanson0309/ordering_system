@@ -113,6 +113,9 @@ const translations: Record<Language, Record<string, string>> = {
   },
   en: {
     'Automatic daily order list': 'Automatic daily order list',
+    'Send schedule': 'Send schedule',
+    'Off': 'Off',
+    'Separate lunch and dinner reports': 'Separate lunch and dinner reports',
     'Send separate lunch and dinner order lists for this account’s stores every day. Times use Malaysia time.': 'Send separate lunch and dinner order lists for this account’s stores every day. Times use Malaysia time.',
     'Lunch order list time': 'Lunch order list time',
     'Dinner order list time': 'Dinner order list time',

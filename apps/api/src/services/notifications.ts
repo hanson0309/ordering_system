@@ -37,8 +37,27 @@ async function whatsappRequest(url: string, init: RequestInit): Promise<{ id?: s
   } catch {
     throw new WhatsappError('whatsapp_unreachable')
   }
-  const payload = await response.json().catch(() => null) as { id?: string; messages?: { id: string }[]; error?: unknown } | null
-  if (!response.ok || payload?.error || !payload) throw new WhatsappError('whatsapp_rejected')
+  const payload = await response.json().catch(() => null) as {
+    id?: string
+    messages?: { id: string }[]
+    error?: { code?: number | string; type?: string; message?: string } | unknown
+  } | null
+  if (!response.ok || payload?.error || !payload) {
+    const metaError = payload?.error && typeof payload.error === 'object'
+      ? payload.error as { code?: number | string; type?: string; message?: string }
+      : null
+    const safeMessage = typeof metaError?.message === 'string'
+      ? metaError.message.replace(/\+?\d[\d\s().-]{6,}\d/g, '[redacted-number]').slice(0, 300)
+      : undefined
+    console.error('WhatsApp Cloud API rejected request', {
+      endpoint: new URL(url).pathname.split('/').at(-1),
+      httpStatus: response.status,
+      metaErrorCode: metaError?.code,
+      metaErrorType: metaError?.type?.slice(0, 100),
+      metaErrorMessage: safeMessage,
+    })
+    throw new WhatsappError('whatsapp_rejected')
+  }
   return payload
 }
 

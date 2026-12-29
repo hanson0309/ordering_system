@@ -1101,6 +1101,7 @@ function WhatsAppSettings() {
 
 function OrderListAutoSettings({ accountUserId }: { accountUserId: string }) {
   const { t, language } = useLanguage()
+  const [mode, setMode] = useState<'off' | 'periods'>('periods')
   const [lunchTime, setLunchTime] = useState('08:05')
   const [dinnerTime, setDinnerTime] = useState('14:05')
   const [effectiveDate, setEffectiveDate] = useState<string | null>(null)
@@ -1116,6 +1117,9 @@ function OrderListAutoSettings({ accountUserId }: { accountUserId: string }) {
     let active = true
     void getOrderListAutoSchedule(accountUserId).then(({ schedule, legacySendTimes: existingTimes, deliveries: recent }) => {
       if (!active) return
+      // Accounts without a saved plan keep the suggested split schedule until
+      // the administrator explicitly saves either the times or Off.
+      setMode(schedule.lunchTime || schedule.dinnerTime || !schedule.effectiveDate ? 'periods' : 'off')
       setLunchTime(schedule.lunchTime ?? (schedule.effectiveDate ? '' : '08:05'))
       setDinnerTime(schedule.dinnerTime ?? (schedule.effectiveDate ? '' : '14:05'))
       setEffectiveDate(schedule.effectiveDate)
@@ -1130,7 +1134,11 @@ function OrderListAutoSettings({ accountUserId }: { accountUserId: string }) {
     event.preventDefault()
     setSaving(true); setMessage(null); setError(null)
     try {
-      const { schedule } = await saveOrderListAutoSchedule({ accountUserId, lunchTime: lunchTime || null, dinnerTime: dinnerTime || null })
+      const { schedule } = await saveOrderListAutoSchedule({
+        accountUserId,
+        lunchTime: mode === 'off' ? null : lunchTime || null,
+        dinnerTime: mode === 'off' ? null : dinnerTime || null,
+      })
       setEffectiveDate(schedule.effectiveDate)
       setMessage(t('Daily order list schedule saved.'))
     } catch {
@@ -1155,15 +1163,16 @@ function OrderListAutoSettings({ accountUserId }: { accountUserId: string }) {
     <h3 className="font-semibold">{t('Automatic daily order list')}</h3>
     <p className="mt-1 text-sm text-slate-500">{t('Send separate lunch and dinner order lists for this account’s stores every day. Times use Malaysia time.')}</p>
     {loading ? <p className="mt-4 text-sm text-slate-500">{t('Loading...')}</p> : <form onSubmit={save} className="mt-4 space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div><label htmlFor="order-list-auto-mode" className="mb-1.5 block text-sm font-medium">{t('Send schedule')}</label><select id="order-list-auto-mode" value={mode} onChange={(event) => setMode(event.target.value as typeof mode)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5"><option value="off">{t('Off')}</option><option value="periods">{t('Separate lunch and dinner reports')}</option></select></div>
+      {mode === 'periods' && <div className="grid gap-3 sm:grid-cols-2">
         <div><label htmlFor="order-list-lunch-time" className="mb-1.5 block text-sm font-medium">{t('Lunch order list time')}</label><input id="order-list-lunch-time" type="time" value={lunchTime} onChange={(event) => setLunchTime(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div>
         <div><label htmlFor="order-list-dinner-time" className="mb-1.5 block text-sm font-medium">{t('Dinner order list time')}</label><input id="order-list-dinner-time" type="time" value={dinnerTime} onChange={(event) => setDinnerTime(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" /></div>
-      </div>
+      </div>}
       <p className="text-xs text-slate-500">{t('Leave a time empty to turn off that meal’s automatic order list. Both empty turns off the schedule.')}</p>
       {!effectiveDate && <p className="text-xs text-slate-500">{t('Suggested times are inactive until you save this schedule.')}</p>}
       {!effectiveDate && legacySendTimes.length > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('Existing store schedules at {times} continue until you save this account schedule.', { times: legacySendTimes.join(', ') })}</p>}
-      {(lunchTime || dinnerTime) && effectiveDate && <p className="text-xs text-slate-500">{t('Schedule starts on {date}.', { date: effectiveDate })}</p>}
-      {!lunchTime && !dinnerTime && effectiveDate && <p className="text-xs text-slate-500">{t('Automatic order lists turn off on {date}.', { date: effectiveDate })}</p>}
+      {mode === 'periods' && effectiveDate && <p className="text-xs text-slate-500">{t('Schedule starts on {date}.', { date: effectiveDate })}</p>}
+      {mode === 'off' && effectiveDate && <p className="text-xs text-slate-500">{t('Automatic order lists turn off on {date}.', { date: effectiveDate })}</p>}
       <p className="text-xs text-slate-500">{t('A saved schedule starts the next Malaysia calendar day. Each meal’s order list is submitted once; no orders means no message.')}</p>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{message}</p>}
