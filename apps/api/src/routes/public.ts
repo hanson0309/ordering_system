@@ -210,6 +210,7 @@ publicRoutes.post('/orders', async (c) => {
         deliveryFeeSen: order.deliveryFeeSenSnapshot,
         pricingRuleName: order.pricingRuleNameSnapshot,
         status: order.status,
+        storeName: branch?.name ?? null,
         items,
       },
       201,

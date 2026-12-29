@@ -19,6 +19,7 @@ export default function OrderConfirmationPage() {
       <h1 className="mt-5 text-2xl font-semibold">{t('Order submitted')}</h1>
       {order ? <>
         <p className="mt-3 text-slate-600">{t('Order number')} <span className="font-mono font-semibold text-slate-950">{order.orderNumber}</span></p>
+        {order.storeName && <p className="mt-2 text-sm text-slate-600">{t('Store name')}: <span className="font-medium text-slate-950">{order.storeName}</span></p>}
         <div className="mt-5 rounded-xl bg-slate-50 p-4 text-left">
           <h2 className="font-semibold">{t('Order details')}</h2>
           <ul className="mt-3 space-y-3">{order.items?.map((item, index) => <li key={index} className="border-t border-slate-200 pt-3 text-sm">

@@ -64,6 +64,7 @@ export interface CreateOrderResponse {
   deliveryFeeSen: number
   pricingRuleName: string | null
   status: string
+  storeName: string | null
   items: { name: string; quantity: number; date: string | null; period: 'lunch' | 'dinner' | null }[]
 }
 

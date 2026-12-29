@@ -26,7 +26,8 @@ describe('public order creation', () => {
 
     const created = await postPublicOrder('receipt-required', input)
     expect(created.status).toBe(201)
-    const body = await created.json<{ orderId: string; items: { name: string; quantity: number; date: string; period: string | null }[] }>()
+    const body = await created.json<{ orderId: string; storeName: string; items: { name: string; quantity: number; date: string; period: string | null }[] }>()
+    expect(body.storeName).toBe('Default location')
     expect(body.items).toEqual([{ name: 'Test Product', quantity: 1, date: getMalaysiaDate(new Date()), period: 'lunch' }])
     const [saved] = await db().select().from(orders).where(eq(orders.id, body.orderId))
     expect(saved.paymentReceiptKey).toBeTruthy()
