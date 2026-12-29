@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { getCategories, getProducts, getStore, formatSen } from '../lib/api'
 import type { AddonSelection, Category, Product, StoreInfo } from '../lib/api'
 import { quantityForProduct, useCart } from '../cart/CartContext'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 import { getPublicStorePath, getStoreUrlBase } from '../lib/storePath'
-import { availableMenuDates, filterMenuProductsByDate, filterMenuProductsByPeriod, groupProductsForMenu } from '../lib/menuGrouping'
+import { filterMenuProductsByDate, filterMenuProductsByPeriod, groupProductsForMenu } from '../lib/menuGrouping'
 import { addonGroupSelectionCount, addonSelectionTotal } from '../lib/addons'
 
 export default function StorePage() {
   const { slug, regionSlug, locationSlug } = useParams<{ slug: string; regionSlug?: string; locationSlug?: string }>()
+  const location = useLocation()
   const storePath = getPublicStorePath(slug, regionSlug, locationSlug)
   const storeUrlBase = getStoreUrlBase(slug, regionSlug, locationSlug)
+  const changeStoreUrl = slug && regionSlug ? `/${slug}/menu/${regionSlug}?${new URLSearchParams(location.search).toString()}` : `/${slug}/menu/${regionSlug}`
   const [store, setStore] = useState<StoreInfo | null>(null)
   const [categories, setCategories] = useState<Category[]>([])
   const [products, setProducts] = useState<Product[]>([])
@@ -22,7 +24,7 @@ export default function StorePage() {
   const [addonSelection, setAddonSelection] = useState<AddonSelection>({})
   const { addItem, totalItems, totalSen, lines } = useCart()
   const { t, language } = useLanguage()
-  const [chosenDate, setChosenDate] = useState<string | null>(null)
+  const selectedDate = new URLSearchParams(location.search).get('date')
   const chosenPeriod: 'lunch' | 'dinner' = (() => {
     const requested = new URLSearchParams(window.location.search).get('period')
     return requested === 'dinner' ? 'dinner' : 'lunch'
@@ -30,7 +32,7 @@ export default function StorePage() {
 
   useEffect(() => {
     setStatus('loading')
-    Promise.all([getStore(storePath), getCategories(storePath), getProducts(storePath)])
+    Promise.all([getStore(storePath), getCategories(storePath), getProducts(storePath, selectedDate ?? undefined)])
       .then(([storeRes, categoriesRes, productsRes]) => {
         setStore(storeRes)
         setCategories(categoriesRes.categories)
@@ -38,12 +40,9 @@ export default function StorePage() {
         setStatus('ready')
       })
       .catch((err) => setStatus(err?.status === 404 ? 'not-found' : 'error'))
-  }, [storePath])
+  }, [storePath, selectedDate])
 
-  const availableServiceDates = useMemo(() => availableMenuDates(products), [products])
-
-  const selectedServiceDate = chosenDate && availableServiceDates.includes(chosenDate)
-    ? chosenDate : availableServiceDates[0] ?? null
+  const selectedServiceDate = selectedDate ?? products.find((product) => product.serviceDate)?.serviceDate ?? null
 
   const visibleProducts = useMemo(
     () => {
@@ -85,35 +84,18 @@ export default function StorePage() {
     <div className={`min-h-screen ${theme.page} text-slate-950`}>
       <header className="border-b border-slate-200/80 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="min-w-0"><Link to={`/${slug}/menu/${regionSlug}`} className="text-[11px] font-semibold uppercase text-amber-700 hover:underline">{language === 'zh' ? '更换店铺' : 'Change store'}</Link><h1 className="truncate text-xl font-semibold sm:text-2xl">{store.name}</h1></div>
-          <div className="flex shrink-0 items-center gap-2"><LanguageToggle /><Link to={`${storeUrlBase}/cart`} className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition ${theme.button}`}>{t('Shopping cart')}<span className="inline-flex min-w-5 items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 text-xs font-bold text-slate-950">{totalItems}</span></Link></div>
+          <div className="min-w-0"><Link to={changeStoreUrl} className="text-[11px] font-semibold uppercase text-amber-700 hover:underline">{language === 'zh' ? '更换店铺' : 'Change store'}</Link><h1 className="truncate text-xl font-semibold sm:text-2xl">{store.name}</h1></div>
+          <div className="flex shrink-0 items-center gap-2"><LanguageToggle /><Link to={`${storeUrlBase}/cart${location.search}`} className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition ${theme.button}`}>{t('Shopping cart')}<span className="inline-flex min-w-5 items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 text-xs font-bold text-slate-950">{totalItems}</span></Link></div>
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6 pb-28 sm:px-6 sm:py-10 lg:pb-12">
         <section className={`mb-8 rounded-2xl px-5 py-7 text-white sm:px-8 sm:py-9 ${theme.hero}`}><p className={`text-sm font-medium ${theme.accent}`}>{t('Welcome')}</p><h2 className="mt-2 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">{tagline}</h2><p className={`mt-3 max-w-xl text-sm leading-6 ${theme.muted}`}>{t('Order online, leave your contact details, and submit. The store will contact you to confirm.')}</p></section>
         {store.deliveryFeeSen > 0 && <p className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t('Delivery fee for this location: {fee} ({rule}), charged once per order.', { fee: formatSen(store.deliveryFeeSen), rule: store.pricingRuleName ?? t('Delivery fee') })}</p>}
-        {selectedServiceDate && (
-          <div className="mb-6 flex flex-wrap items-end gap-4"><label className="flex w-full max-w-sm flex-col gap-2 text-sm font-semibold text-slate-800">
-            {t('Choose a meal date')}
-            <select
-              value={selectedServiceDate}
-              onChange={(event) => {
-                setChosenDate(event.target.value)
-                setActiveCategory('all')
-                setAddedProduct(null)
-              }}
-              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base font-medium shadow-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100"
-            >
-              {availableServiceDates.map((date) => (
-                <option key={date} value={date}>{formatServiceDate(date, language)}</option>
-              ))}
-            </select>
-          </label></div>
-        )}
+        {selectedServiceDate && <p className="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">{language === 'zh' ? '供餐日期' : 'Meal date'}：{formatServiceDate(selectedServiceDate, language)}</p>}
         {categories.length > 0 && <nav aria-label={t('Product category')} className="mb-6 flex gap-2 overflow-x-auto pb-1"><CategoryButton active={activeCategory === 'all'} onClick={() => setActiveCategory('all')} theme={theme}>{t('All')}</CategoryButton>{categories.map((category) => <CategoryButton key={category.id} active={activeCategory === category.id} onClick={() => setActiveCategory(category.id)} theme={theme}>{category.name}</CategoryButton>)}</nav>}
         {visibleProducts.length === 0 ? <section className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-16 text-center"><p className="font-medium text-slate-900">{t('Menu is being prepared')}</p><p className="mt-2 text-sm text-slate-500">{t('No products are currently available for purchase.')}</p></section> : <div className="space-y-8">{menuGroups.map((group) => <section key={group.key} aria-label={group.label}><h2 className="mb-3 text-base font-semibold text-slate-800">{group.key === 'add-ons' ? t('Add-ons') : group.label.replace('Lunch', t('Lunch')).replace('Dinner', t('Dinner'))}</h2><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{group.products.map((product) => <ProductCard key={product.id} product={product} quantity={quantityForProduct(lines, product)} added={addedProduct === product.id} onAdd={() => handleAdd(product)} theme={theme} />)}</div></section>)}</div>}
       </main>
-      {totalItems > 0 && <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 p-3 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] backdrop-blur sm:hidden"><Link to={`${storeUrlBase}/cart`} className={`mx-auto flex max-w-md items-center justify-between rounded-xl px-4 py-3 text-sm font-semibold text-white ${theme.button}`}><span>{t('{count} items', { count: totalItems })}</span><span>{formatSen(totalSen)} · {t('View cart')}</span></Link></div>}
+      {totalItems > 0 && <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 p-3 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] backdrop-blur sm:hidden"><Link to={`${storeUrlBase}/cart${location.search}`} className={`mx-auto flex max-w-md items-center justify-between rounded-xl px-4 py-3 text-sm font-semibold text-white ${theme.button}`}><span>{t('{count} items', { count: totalItems })}</span><span>{formatSen(totalSen)} · {t('View cart')}</span></Link></div>}
       {configuringProduct && <AddonPicker product={configuringProduct} selection={addonSelection} onChange={setAddonSelection} onCancel={() => setConfiguringProduct(null)} onConfirm={() => { addConfiguredItem(configuringProduct, addonSelection); setConfiguringProduct(null) }} theme={theme} />}
     </div>
   )

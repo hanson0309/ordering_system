@@ -135,9 +135,10 @@ export function getStore(storePath: string) {
   return request<StoreInfo>(storePath ? `/public/${storePath}` : '/public')
 }
 
-export function getRegion(tenantSlug: string, regionSlug: string) {
-  return request<{ name: string; tenantName: string; stores: { name: string; slug: string; availableMealPeriods: ('lunch' | 'dinner')[] }[] }>(
-    `/public/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(regionSlug)}`,
+export function getRegion(tenantSlug: string, regionSlug: string, serviceDate?: string) {
+  const query = serviceDate ? `?date=${encodeURIComponent(serviceDate)}` : ''
+  return request<{ name: string; tenantName: string; today: string; availableDates: string[]; stores: { name: string; slug: string; availableMealPeriods: ('lunch' | 'dinner')[] }[] }>(
+    `/public/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(regionSlug)}${query}`,
   )
 }
 
@@ -145,8 +146,9 @@ export function getCategories(storePath: string) {
   return request<{ categories: Category[] }>(storePath ? `/public/${storePath}/categories` : '/public/categories')
 }
 
-export function getProducts(storePath: string) {
-  return request<{ products: Product[] }>(storePath ? `/public/${storePath}/products` : '/public/products')
+export function getProducts(storePath: string, serviceDate?: string) {
+  const query = serviceDate ? `?date=${encodeURIComponent(serviceDate)}` : ''
+  return request<{ products: Product[] }>(storePath ? `/public/${storePath}/products${query}` : `/public/products${query}`)
 }
 
 export interface SubmitOrderInput {

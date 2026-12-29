@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useCart } from '../cart/CartContext'
 import type { CartLine } from '../cart/CartContext'
 import { cartLineKey } from '../cart/CartContext'
@@ -35,6 +35,7 @@ function CartOrderDetails({ lines, setQuantity, removeItem, subtotalSen, deliver
 
 export default function CartPage() {
   const { slug, regionSlug, locationSlug } = useParams<{ slug: string; regionSlug?: string; locationSlug?: string }>()
+  const location = useLocation()
   const storePath = getPublicStorePath(slug, regionSlug, locationSlug)
   const storeUrlBase = getStoreUrlBase(slug, regionSlug, locationSlug)
   const navigate = useNavigate()
@@ -73,7 +74,7 @@ export default function CartPage() {
         customer: { name, phone: phone.trim() },
         items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity, serviceDate: line.product.serviceDate ?? undefined, options: line.options })),
       }, receipt!)
-      clear(); navigate(`${storeUrlBase}/order/${order.orderId}`, { state: order })
+      clear(); navigate(`${storeUrlBase}/order/${order.orderId}${location.search}`, { state: order })
     } catch (err) {
       const cutoff = err instanceof ApiError && err.cutoffAt ? new Intl.DateTimeFormat(language === 'zh' ? 'zh-MY' : 'en-MY', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(err.cutoffAt)) : null
       setError(err instanceof ApiError && err.code === 'order_cutoff_passed' ? cutoff ? t('The order deadline ({cutoff}, Malaysia time) has passed. Please choose another date.', { cutoff }) : t('The order deadline for a meal in your cart has passed. Please choose another date.') : err instanceof ApiError && err.code === 'invalid_order' ? t('A meal in your cart has closed or is no longer available. Please return to the menu.') : err instanceof ApiError && err.code === 'invalid_input' ? t('Please check your name and phone number.') : err instanceof ApiError && err.code === 'file_too_large' ? t('Payment receipt is too large.') : err instanceof ApiError && (err.code === 'invalid_file' || err.code === 'payment_receipt_required') ? t('Choose an image or PDF receipt.') : t('Order submission failed. Please try again later.'))
@@ -81,10 +82,10 @@ export default function CartPage() {
   }
 
   return <div className="min-h-screen bg-[#f6f7f4] text-slate-950">
-    <header className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-4 sm:px-6"><div className="flex items-center gap-4"><Link to={storeUrlBase} className="text-sm font-medium text-slate-500 hover:text-slate-950">← {t('Back to menu')}</Link><h1 className="text-xl font-semibold">{t('Confirm order')}</h1></div><LanguageToggle /></div></header>
+    <header className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-4 sm:px-6"><div className="flex items-center gap-4"><Link to={`${storeUrlBase}${location.search}`} className="text-sm font-medium text-slate-500 hover:text-slate-950">← {t('Back to menu')}</Link><h1 className="text-xl font-semibold">{t('Confirm order')}</h1></div><LanguageToggle /></div></header>
     <main className="mx-auto max-w-3xl space-y-5 px-4 py-6 sm:px-6 sm:py-10">
       {lines.length > 0 && <CartOrderDetails lines={lines} setQuantity={setQuantity} removeItem={removeItem} subtotalSen={subtotalSen} deliveryFeeSen={deliveryFeeSen} pricingRuleName={pricingRuleName} totalSen={totalSen} t={t} />}
-      {lines.length === 0 ? <section className="rounded-2xl border border-slate-200 bg-white px-5 py-16 text-center"><p className="font-medium">{t('Your cart is empty')}</p><Link to={storeUrlBase} className="mt-4 inline-flex rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white">{t('Choose products')}</Link></section> : <>
+      {lines.length === 0 ? <section className="rounded-2xl border border-slate-200 bg-white px-5 py-16 text-center"><p className="font-medium">{t('Your cart is empty')}</p><Link to={`${storeUrlBase}${location.search}`} className="mt-4 inline-flex rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white">{t('Choose products')}</Link></section> : <>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5">
           <h2 className="font-semibold">{t('Contact details')}</h2>

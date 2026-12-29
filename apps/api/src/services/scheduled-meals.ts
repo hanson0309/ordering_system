@@ -4,11 +4,15 @@ import type { Db } from '../db/client'
 
 export type ServicePeriod = 'lunch' | 'dinner'
 
-function parseIsoDate(value: string): Date | null {
+export function parseIsoDate(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
   const [year, month, day] = value.split('-').map(Number)
   const date = new Date(Date.UTC(year, month - 1, day))
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date : null
+}
+
+export function isValidServiceDate(value: string): boolean {
+  return parseIsoDate(value) !== null
 }
 
 export function expandWeeklyMealDates({ weekday, fromDate, days }: { weekday: number; fromDate: string; days: number }): string[] {
@@ -77,6 +81,13 @@ export function isScheduledMealListed(product: ScheduleFields): boolean {
 /** Keep only scheduled occurrences whose ordering deadline has not passed. */
 export function filterOpenScheduledMeals<T extends ScheduleFields>(products: T[], now = new Date()): T[] {
   return products.filter((product) => isScheduledMealListed(product) && product.orderCutoffAt! > now)
+}
+
+/** Keep listed scheduled occurrences for a future service date. */
+export function filterScheduledMealsForDate<T extends ScheduleFields>(products: T[], serviceDate: string, now = new Date()): T[] {
+  const today = getMalaysiaDate(now)
+  if (serviceDate < today) return []
+  return products.filter((product) => isScheduledMealListed(product) && (serviceDate > today || product.orderCutoffAt! > now))
 }
 
 export async function getBranchPricingRule(db: Db, tenantId: string, branchId: string) {

@@ -4,8 +4,9 @@ import { LanguageToggle, useLanguage } from '../lib/i18n'
 
 export default function OrderConfirmationPage() {
   const { slug, regionSlug } = useParams<{ slug: string; regionSlug?: string; locationSlug?: string }>()
-  const regionUrl = slug && regionSlug ? `/${slug}/menu/${regionSlug}` : '/'
-  const order = useLocation().state as CreateOrderResponse | null
+  const location = useLocation()
+  const regionUrl = slug && regionSlug ? `/${slug}/menu/${regionSlug}${location.search}` : '/'
+  const order = location.state as CreateOrderResponse | null
   const { t, language } = useLanguage()
   const mealDate = (date: string | null) => date
     ? new Intl.DateTimeFormat(language === 'zh' ? 'zh-MY' : 'en-MY', { timeZone: 'Asia/Kuala_Lumpur', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(new Date(`${date}T12:00:00+08:00`))

@@ -105,7 +105,8 @@ export async function createOrder(
       if (!selected) throw new OrderValidationError('invalid_scheduled_product')
       occurrence = selected
     } else {
-      if (product.serviceDate !== malaysiaToday || (item.serviceDate && item.serviceDate !== product.serviceDate)) {
+      const serviceDate = product.serviceDate
+      if (!serviceDate || serviceDate < malaysiaToday || (item.serviceDate && item.serviceDate !== serviceDate) || (serviceDate !== malaysiaToday && !item.serviceDate)) {
         throw new OrderValidationError('invalid_scheduled_product')
       }
     }

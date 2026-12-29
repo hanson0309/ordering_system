@@ -1,12 +1,12 @@
 import { Hono } from 'hono'
-import { and, asc, eq, isNull, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { createDb } from '../db/client'
 import { branches, categories, orderItems, orders, products, pricingRules, regions, tenants, tenantSettings } from '../db/schema'
 import { scoped } from '../repositories/scoped'
 import { resolvePublicTenant } from '../auth/middleware'
 import { createOrder, OrderValidationError } from '../services/orders'
-import { expandWeeklyProduct, filterOpenScheduledMeals, getBranchPricingRule, getMalaysiaDate, isScheduledMeal, isWeeklyMeal, resolveEffectiveProductPrices } from '../services/scheduled-meals'
+import { expandWeeklyProduct, filterOpenScheduledMeals, filterScheduledMealsForDate, getBranchPricingRule, getMalaysiaDate, isScheduledMeal, isValidServiceDate, isWeeklyMeal, resolveEffectiveProductPrices } from '../services/scheduled-meals'
 import type { Env, AppVariables } from '../types'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
 import { newId } from '../lib/id'
@@ -19,13 +19,84 @@ publicRegionRoutes.get('/', async (c) => {
   const regionSlug = c.req.param('regionSlug')
   if (!tenantSlug || !regionSlug) return c.json({ error: 'not_found' }, 404)
   const db = createDb(c.env)
-  const [region] = await db.select({ id: regions.id, name: regions.name, tenantName: tenants.name })
+  const [region] = await db.select({ id: regions.id, tenantId: regions.tenantId, name: regions.name, tenantName: tenants.name })
     .from(regions).innerJoin(tenants, and(eq(tenants.id, regions.tenantId), eq(tenants.status, 'active')))
     .where(and(eq(tenants.slug, tenantSlug), eq(regions.slug, regionSlug))).limit(1)
   if (!region) return c.json({ error: 'not_found' }, 404)
-  const stores = await db.select({ name: branches.name, slug: branches.slug, availableMealPeriods: branches.availableMealPeriods })
+  const now = new Date()
+  const today = getMalaysiaDate(now)
+  const timeParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kuala_Lumpur', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(now)
+  const currentMinutes = Number(timeParts.find((part) => part.type === 'hour')?.value ?? 0) * 60 + Number(timeParts.find((part) => part.type === 'minute')?.value ?? 0)
+  const requestedDate = c.req.query('date')
+  if (requestedDate && !isValidServiceDate(requestedDate)) return c.json({ error: 'invalid_service_date' }, 400)
+  const stores = await db.select({ id: branches.id, name: branches.name, slug: branches.slug, availableMealPeriods: branches.availableMealPeriods })
     .from(branches).where(eq(branches.regionId, region.id)).orderBy(asc(branches.name))
-  return c.json({ name: region.name, tenantName: region.tenantName, stores: stores.filter((store) => Boolean(store.slug)).map((store) => ({ ...store, availableMealPeriods: parseBranchPeriods(store.availableMealPeriods) })) })
+  if (!requestedDate) {
+    return c.json({
+      name: region.name,
+      tenantName: region.tenantName,
+      today,
+      availableDates: [today],
+      stores: stores.filter((store) => Boolean(store.slug)).map((store) => ({ ...store, availableMealPeriods: parseBranchPeriods(store.availableMealPeriods) })).filter((store) => store.availableMealPeriods.length > 0),
+    })
+  }
+  const serviceDate = requestedDate ?? today
+  if (serviceDate < today) {
+    return c.json({ name: region.name, tenantName: region.tenantName, today, availableDates: [today], stores: [] })
+  }
+  const branchIds = stores.map((store) => store.id)
+  const catalog = branchIds.length ? await db.select({
+    id: products.id,
+    branchId: products.branchId,
+    regionId: products.regionId,
+    serviceDate: products.serviceDate,
+    servicePeriod: products.servicePeriod,
+    orderCutoffAt: products.orderCutoffAt,
+    weeklyDay: products.weeklyDay,
+    weeklyCutoffTime: products.weeklyCutoffTime,
+    isPublic: products.isPublic,
+    isAvailable: products.isAvailable,
+  }).from(products).where(and(
+    eq(products.tenantId, region.tenantId),
+    eq(products.isPublic, true),
+    eq(products.isAvailable, true),
+    or(eq(products.regionId, region.id), inArray(products.branchId, branchIds)),
+  )) : []
+
+  const availableDates = new Set<string>()
+  for (let offset = 0; offset < 15; offset += 1) {
+    const date = new Date(`${today}T00:00:00Z`)
+    date.setUTCDate(date.getUTCDate() + offset)
+    const candidate = date.toISOString().slice(0, 10)
+    const hasMeal = catalog.some((product) => {
+      if (!isScheduledMeal(product)) return false
+      if (isWeeklyMeal(product)) return expandWeeklyProduct(product, candidate).some((meal) => meal.serviceDate === candidate)
+      return product.serviceDate === candidate
+    })
+    if (hasMeal) availableDates.add(candidate)
+  }
+  if (serviceDate === today) availableDates.add(today)
+
+  const visibleStores = stores.filter((store) => Boolean(store.slug)).map((store) => {
+    const configuredPeriods = parseBranchPeriods(store.availableMealPeriods)
+    const storeCatalog = catalog.filter((product) => product.regionId === region.id || product.branchId === store.id)
+    const scheduled = storeCatalog.filter(isScheduledMeal)
+    const dated = scheduled.filter((product) => !isWeeklyMeal(product) && product.serviceDate === serviceDate)
+    const weekly = scheduled.filter(isWeeklyMeal).flatMap((product) => expandWeeklyProduct(product, serviceDate).filter((meal) => meal.serviceDate === serviceDate))
+    const candidates = [...dated, ...weekly]
+    const open = filterScheduledMealsForDate(candidates, serviceDate, now)
+    const candidatePeriods = new Set(candidates.map((product) => product.servicePeriod).filter((period): period is 'lunch' | 'dinner' => period === 'lunch' || period === 'dinner'))
+    const openPeriods = new Set(open.map((product) => product.servicePeriod).filter((period): period is 'lunch' | 'dinner' => period === 'lunch' || period === 'dinner'))
+    const availableMealPeriods = configuredPeriods.filter((period) => {
+      if (serviceDate > today) return true
+      const cutoffMinutes = period === 'lunch' ? 8 * 60 : 14 * 60
+      if (currentMinutes >= cutoffMinutes) return false
+      return candidatePeriods.size === 0 ? true : openPeriods.has(period)
+    })
+    return { name: store.name, slug: store.slug, availableMealPeriods }
+  }).filter((store) => store.availableMealPeriods.length > 0)
+
+  return c.json({ name: region.name, tenantName: region.tenantName, today, availableDates: [...availableDates].sort(), stores: visibleStores })
 })
 
 function parseBranchPeriods(value: string): ('lunch' | 'dinner')[] {
@@ -127,10 +198,19 @@ publicRoutes.get('/products', async (c) => {
   const weeklyRows = scheduledRows.filter(isWeeklyMeal)
   const now = new Date()
   const malaysiaToday = getMalaysiaDate(now)
-  const datedRows = scheduledRows.filter((product) => !isWeeklyMeal(product) && product.serviceDate === malaysiaToday)
-  const expandedWeeklyRows = branch ? weeklyRows.flatMap((product) => expandWeeklyProduct(product, malaysiaToday)) : []
+  const requestedDate = c.req.query('date')
+  if (requestedDate && !isValidServiceDate(requestedDate)) return c.json({ error: 'invalid_service_date' }, 400)
+  const serviceDate = requestedDate ?? malaysiaToday
+  const datedRows = scheduledRows.filter((product) => !isWeeklyMeal(product) && product.serviceDate === serviceDate)
+  const expandedWeeklyRows = branch
+    ? requestedDate
+      ? weeklyRows.flatMap((product) => expandWeeklyProduct(product, serviceDate).filter((meal) => meal.serviceDate === serviceDate))
+      : weeklyRows.flatMap((product) => expandWeeklyProduct(product, malaysiaToday))
+    : []
   const scheduledProducts = branch
-    ? await resolveEffectiveProductPrices(db, tenant.id, branch.id, filterOpenScheduledMeals([...datedRows, ...expandedWeeklyRows], now))
+    ? await resolveEffectiveProductPrices(db, tenant.id, branch.id, requestedDate
+      ? filterScheduledMealsForDate([...datedRows, ...expandedWeeklyRows], serviceDate, now)
+      : filterOpenScheduledMeals([...datedRows, ...expandedWeeklyRows], now))
     : []
   return c.json({
     products: [
