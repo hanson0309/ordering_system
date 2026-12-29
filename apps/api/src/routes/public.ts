@@ -6,7 +6,7 @@ import { branches, categories, orders, products, pricingRules, regions, tenants,
 import { scoped } from '../repositories/scoped'
 import { resolvePublicTenant } from '../auth/middleware'
 import { createOrder, OrderValidationError } from '../services/orders'
-import { expandWeeklyProduct, getBranchPricingRule, getMalaysiaDate, isScheduledMeal, isWeeklyMeal, resolveEffectiveProductPrices } from '../services/scheduled-meals'
+import { expandWeeklyProduct, filterOpenScheduledMeals, getBranchPricingRule, getMalaysiaDate, isScheduledMeal, isWeeklyMeal, resolveEffectiveProductPrices } from '../services/scheduled-meals'
 import type { Env, AppVariables } from '../types'
 import { isUploadFile, uploadErrorResponse, validateUpload } from '../services/uploads'
 
@@ -22,10 +22,14 @@ publicRegionRoutes.get('/', async (c) => {
     .from(regions).innerJoin(tenants, and(eq(tenants.id, regions.tenantId), eq(tenants.status, 'active')))
     .where(and(eq(tenants.slug, tenantSlug), eq(regions.slug, regionSlug))).limit(1)
   if (!region) return c.json({ error: 'not_found' }, 404)
-  const stores = await db.select({ name: branches.name, slug: branches.slug })
+  const stores = await db.select({ name: branches.name, slug: branches.slug, availableMealPeriods: branches.availableMealPeriods })
     .from(branches).where(eq(branches.regionId, region.id)).orderBy(asc(branches.name))
-  return c.json({ name: region.name, tenantName: region.tenantName, stores: stores.filter((store) => Boolean(store.slug)) })
+  return c.json({ name: region.name, tenantName: region.tenantName, stores: stores.filter((store) => Boolean(store.slug)).map((store) => ({ ...store, availableMealPeriods: parseBranchPeriods(store.availableMealPeriods) })) })
 })
+
+function parseBranchPeriods(value: string): ('lunch' | 'dinner')[] {
+  try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed.filter((item): item is 'lunch' | 'dinner' => item === 'lunch' || item === 'dinner') : [] } catch { return [] }
+}
 
 publicRoutes.use('*', resolvePublicTenant)
 
@@ -125,7 +129,7 @@ publicRoutes.get('/products', async (c) => {
   const datedRows = scheduledRows.filter((product) => !isWeeklyMeal(product) && product.serviceDate === malaysiaToday)
   const expandedWeeklyRows = branch ? weeklyRows.flatMap((product) => expandWeeklyProduct(product, malaysiaToday)) : []
   const scheduledProducts = branch
-    ? await resolveEffectiveProductPrices(db, tenant.id, branch.id, [...datedRows, ...expandedWeeklyRows])
+    ? await resolveEffectiveProductPrices(db, tenant.id, branch.id, filterOpenScheduledMeals([...datedRows, ...expandedWeeklyRows], now))
     : []
   return c.json({
     products: [

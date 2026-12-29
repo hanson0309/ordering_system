@@ -74,6 +74,11 @@ export function isScheduledMealListed(product: ScheduleFields): boolean {
   return Boolean(product.isPublic && product.isAvailable && product.serviceDate && product.servicePeriod && product.orderCutoffAt)
 }
 
+/** Keep only scheduled occurrences whose ordering deadline has not passed. */
+export function filterOpenScheduledMeals<T extends ScheduleFields>(products: T[], now = new Date()): T[] {
+  return products.filter((product) => isScheduledMealListed(product) && product.orderCutoffAt! > now)
+}
+
 export async function getBranchPricingRule(db: Db, tenantId: string, branchId: string) {
   const [rule] = await db
     .select({ id: pricingRules.id, name: pricingRules.name, deliveryFeeSen: pricingRules.deliveryFeeSen })

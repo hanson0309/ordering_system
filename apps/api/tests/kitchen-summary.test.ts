@@ -56,6 +56,15 @@ describe('kitchen quantity rules', () => {
     expect(() => validateAddonSelection(config, { rice: { large: 1, small: 1 } })).toThrow('invalid_rice_size_selection')
     expect(validateAddonSelection(config, { rice: { large: 1 } }).snapshot[0].options[0].kitchenCategory).toBe('rice_large')
   })
+
+  it('enforces per-option quantity limits while leaving uncapped paid options alone', () => {
+    const config = { groups: [{ id: 'extras', name: 'Extras', required: false, minSelections: 0, maxSelections: 5, options: [
+      { id: 'free', name: 'Free sauce', priceSen: 0, isAvailable: true, maxQuantity: 1 },
+      { id: 'paid', name: 'Extra egg', priceSen: 100, isAvailable: true },
+    ] }] }
+    expect(validateAddonSelection(config, { extras: { free: 1, paid: 3 } }).totalSen).toBe(300)
+    expect(() => validateAddonSelection(config, { extras: { free: 2 } })).toThrow('invalid_addon_selection')
+  })
 })
 
 describe('kitchen report and snapshots', () => {

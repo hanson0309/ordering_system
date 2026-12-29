@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { accountWhatsappSettings, auditLogs, branches, categories, customers, notificationJobs, orderItems, orders, pricingRules, productImages, products, regions, scheduledMealPrices, tenantSettings, users } from '../src/db/schema'
+import { accountKitchenDeliveries, accountOrderListDeliveries, accountOrderListDeliveryOrders, accountWhatsappSettings, auditLogs, branches, categories, customers, notificationAttempts, notificationJobs, orderItems, orders, pricingRules, productImages, products, regions, scheduledMealPrices, tenantSettings, tenants, users } from '../src/db/schema'
 import { newId } from '../src/lib/id'
 import { chunkRowsForParameterLimit } from '../src/db/batching'
 import { processDueNotifications, renderPendingOrderList } from '../src/services/notifications'
@@ -24,6 +24,53 @@ import {
 } from './helpers'
 
 describe('tenant dashboard', () => {
+  it('lets only admins delete an order and removes its kitchen, notification, delivery, audit, and file data', async () => {
+    const tenant = await createTenant('Delete Order', 'dashboard-delete-order')
+    const customerId = await createCustomer(tenant, 'Delete Customer')
+    const orderId = newId('order')
+    const jobId = newId('job')
+    const reportDate = '2026-12-29'
+    // Link this tenant to an account so the historical kitchen delivery aggregate can be corrected.
+    const ownerId = await createUser('dashboard-delete-order-owner@example.com')
+    await addMembership(ownerId, tenant, 'admin')
+    await db().update(tenants).set({ accountUserId: ownerId }).where(eq(tenants.id, tenant))
+    await db().insert(orders).values({ id: orderId, tenantId: tenant, customerId, orderNumber: 'DELETE-ORDER', totalSen: 1000, idempotencyKey: newId('idem'), paymentReceiptKey: `private/${tenant}/receipts/${orderId}.jpg` })
+    await db().insert(orderItems).values({ id: newId('item'), tenantId: tenant, orderId, productNameSnapshot: 'Kitchen meal', unitPriceSenSnapshot: 1000, quantity: 1, serviceDateSnapshot: reportDate, servicePeriodSnapshot: 'lunch' })
+    await db().insert(notificationJobs).values({ id: jobId, tenantId: tenant, orderId, idempotencyKey: newId('notify') })
+    await db().insert(notificationAttempts).values({ id: newId('attempt'), jobId, tenantId: tenant, result: 'failure' })
+    const deliveryId = newId('delivery')
+    await db().insert(accountOrderListDeliveries).values({ id: deliveryId, accountUserId: ownerId, reportDate, period: 'lunch', status: 'sent', orderCount: 1 })
+    await db().insert(accountOrderListDeliveryOrders).values({ deliveryId, orderId })
+    await db().insert(accountKitchenDeliveries).values({ id: newId('kitchen_delivery'), accountUserId: ownerId, reportDate, period: 'lunch', status: 'sent', orderCount: 1 })
+    await db().insert(auditLogs).values({ id: newId('audit'), tenantId: tenant, userId: ownerId, action: 'order.status_changed', targetType: 'order', targetId: orderId })
+    await env.DOCS_BUCKET.put(`private/${tenant}/receipts/${orderId}.jpg`, 'receipt')
+    await env.DOCS_BUCKET.put(`private/${tenant}/orders/${orderId}-v3.pdf`, 'old pdf')
+    await env.DOCS_BUCKET.put(`private/${tenant}/orders/${orderId}-v4.pdf`, 'pdf')
+
+    const adminCookie = await loginAndGetCookie('dashboard-delete-order-owner@example.com')
+    const response = await SELF.fetch(`https://test.local/api/dashboard/orders/${orderId}`, { method: 'DELETE', headers: { cookie: adminCookie } })
+    expect(response.status, await response.clone().text()).toBe(200)
+    await expect(response.json()).resolves.toEqual({ orderId, deleted: true })
+    expect(await db().select().from(orders).where(eq(orders.id, orderId))).toEqual([])
+    expect(await db().select().from(customers).where(eq(customers.id, customerId))).toEqual([])
+    expect(await db().select().from(orderItems).where(eq(orderItems.orderId, orderId))).toEqual([])
+    expect(await db().select().from(notificationJobs).where(eq(notificationJobs.orderId, orderId))).toEqual([])
+    expect(await db().select().from(notificationAttempts).where(eq(notificationAttempts.jobId, jobId))).toEqual([])
+    expect(await db().select().from(accountOrderListDeliveryOrders).where(eq(accountOrderListDeliveryOrders.orderId, orderId))).toEqual([])
+    await expect(db().select({ orderCount: accountOrderListDeliveries.orderCount }).from(accountOrderListDeliveries).where(eq(accountOrderListDeliveries.id, deliveryId))).resolves.toEqual([{ orderCount: 0 }])
+    expect(await db().select().from(auditLogs).where(eq(auditLogs.targetId, orderId))).toEqual([])
+    await expect(db().select({ orderCount: accountKitchenDeliveries.orderCount }).from(accountKitchenDeliveries).where(eq(accountKitchenDeliveries.accountUserId, ownerId))).resolves.toEqual([{ orderCount: 0 }])
+    expect(await env.DOCS_BUCKET.get(`private/${tenant}/receipts/${orderId}.jpg`)).toBeNull()
+    expect(await env.DOCS_BUCKET.get(`private/${tenant}/orders/${orderId}-v3.pdf`)).toBeNull()
+    expect(await env.DOCS_BUCKET.get(`private/${tenant}/orders/${orderId}-v4.pdf`)).toBeNull()
+
+    const staffId = await createUser('dashboard-delete-order-staff@example.com')
+    await addMembership(staffId, tenant, 'staff')
+    const staffCookie = await loginAndGetCookie('dashboard-delete-order-staff@example.com')
+    const forbidden = await SELF.fetch(`https://test.local/api/dashboard/orders/${newId('missing')}`, { method: 'DELETE', headers: { cookie: staffCookie } })
+    expect(forbidden.status).toBe(403)
+  })
+
   it('keeps account-wide Cloudflare usage restricted to the platform administrator', async () => {
     const tenant = await createTenant('Usage Store', 'usage-store')
     const user = await createUser('usage-owner@example.com')

@@ -4,6 +4,9 @@ export interface StoreInfo {
   businessInfo: {
     design?: 'clean' | 'midnight' | 'warm'
     tagline?: string | null
+    bankName?: string | null
+    bankAccountNumber?: string | null
+    bankAccountName?: string | null
     [key: string]: unknown
   } | null
   paymentQrUrl: string | null
@@ -36,6 +39,7 @@ export interface AddonOption {
   name: string
   priceSen: number
   isAvailable: boolean
+  maxQuantity?: number
 }
 
 export interface AddonGroup {
@@ -130,7 +134,7 @@ export function getStore(storePath: string) {
 }
 
 export function getRegion(tenantSlug: string, regionSlug: string) {
-  return request<{ name: string; tenantName: string; stores: { name: string; slug: string }[] }>(
+  return request<{ name: string; tenantName: string; stores: { name: string; slug: string; availableMealPeriods: ('lunch' | 'dinner')[] }[] }>(
     `/public/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(regionSlug)}`,
   )
 }

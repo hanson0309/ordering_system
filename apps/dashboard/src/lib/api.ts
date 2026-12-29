@@ -109,6 +109,7 @@ export interface DashboardAddonOption {
   name: string
   priceSen: number
   isAvailable: boolean
+  maxQuantity?: number
 }
 
 export interface DashboardAddonGroup {
@@ -148,6 +149,7 @@ export interface DashboardBranch {
   hasPaymentQr: boolean
   pricingRuleId?: string | null
   deliveryPeriod?: 'lunch' | 'dinner' | null
+  availableMealPeriods?: ('lunch' | 'dinner')[]
 }
 
 export interface DashboardRegion {
@@ -371,6 +373,10 @@ export function assignDashboardBranchPricingRule(branchId: string, pricingRuleId
   })
 }
 
+export function updateDashboardBranchMealPeriods(branchId: string, availableMealPeriods: ('lunch' | 'dinner')[]) {
+  return request<{ branchId: string; availableMealPeriods: ('lunch' | 'dinner')[] }>(`/dashboard/branches/${encodeURIComponent(branchId)}/meal-periods`, { method: 'PATCH', body: JSON.stringify({ availableMealPeriods }) })
+}
+
 export function createDashboardBranch(input: { regionId: string; name: string; slug?: string; address?: string | null; deliveryPeriod?: 'lunch' | 'dinner' | null; syncDefault: boolean; makeDefault: boolean }) {
   return request<{ branch: DashboardBranch; syncedDefault: boolean }>('/dashboard/branches', { method: 'POST', body: JSON.stringify(input) })
 }
@@ -456,6 +462,13 @@ export function updateOrderStatus(orderId: string, status: string, branchId?: st
   return request<{ orderId: string; status: string }>(`/dashboard/orders/${orderId}/status${branchSuffix(branchId)}`, {
     method: 'PATCH',
     body: JSON.stringify({ status }),
+  })
+}
+
+export function deleteDashboardOrder(orderId: string, regionId?: string | null) {
+  const suffix = regionId ? `?regionId=${encodeURIComponent(regionId)}` : ''
+  return request<{ orderId: string; deleted: true }>(`/dashboard/orders/${orderId}${suffix}`, {
+    method: 'DELETE',
   })
 }
 

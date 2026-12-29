@@ -5,6 +5,7 @@ export interface AddonOption {
   name: string
   priceSen: number
   isAvailable: boolean
+  maxQuantity?: number
   kitchenCategory?: AddonKitchenCategory | null
 }
 
@@ -62,7 +63,8 @@ export function validateAddonSelection(
     for (const [optionId, rawQuantity] of Object.entries(groupSelection)) {
       const option = knownOptions.get(optionId)
       const quantity = Number(rawQuantity)
-      if (!option || !option.isAvailable || !Number.isInteger(quantity) || quantity < 0 || quantity > 100) {
+      if (!option || !option.isAvailable || !Number.isInteger(quantity) || quantity < 0 || quantity > 100 ||
+          (option.maxQuantity !== undefined && quantity > option.maxQuantity)) {
         throw new Error('invalid_addon_selection')
       }
       if (quantity === 0) continue

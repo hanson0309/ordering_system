@@ -10,6 +10,7 @@ import {
 import { newId } from '../src/lib/id'
 import {
   expandWeeklyMealDates,
+  filterOpenScheduledMeals,
   getMalaysiaDate,
   isScheduledMealOpen,
   malaysiaWeekday,
@@ -20,6 +21,37 @@ import { createOrder as createPublicOrder } from '../src/services/orders'
 import { SELF, addMembership, createCustomer, createOrder, createProduct, createTenant, createUser, db, getPublic, loginAndGetCookie, postPublicOrder } from './helpers'
 
 describe('weekly bento menu schema', () => {
+  it('hides meals after their Malaysia ordering cutoff', () => {
+    const lunchCutoff = parseMalaysiaCutoff('2026-12-29', '08:00')
+    const dinnerCutoff = parseMalaysiaCutoff('2026-12-29', '14:00')
+    const nextDinnerCutoff = parseMalaysiaCutoff('2026-12-30', '14:00')
+    const meal = (servicePeriod: 'lunch' | 'dinner', orderCutoffAt: Date, serviceDate: string) => ({
+      id: `${serviceDate}-${servicePeriod}`,
+      serviceDate,
+      servicePeriod,
+      orderCutoffAt,
+      isPublic: true,
+      isAvailable: true,
+    })
+
+    expect(filterOpenScheduledMeals([
+      meal('lunch', lunchCutoff, '2026-12-29'),
+      meal('dinner', dinnerCutoff, '2026-12-29'),
+      meal('dinner', nextDinnerCutoff, '2026-12-30'),
+    ], new Date('2026-12-29T09:00:00+08:00')).map((item) => item.id)).toEqual([
+      '2026-12-29-dinner',
+      '2026-12-30-dinner',
+    ])
+
+    expect(filterOpenScheduledMeals([
+      meal('lunch', lunchCutoff, '2026-12-29'),
+      meal('dinner', dinnerCutoff, '2026-12-29'),
+      meal('dinner', nextDinnerCutoff, '2026-12-30'),
+    ], new Date('2026-12-29T15:00:00+08:00')).map((item) => item.id)).toEqual([
+      '2026-12-30-dinner',
+    ])
+  })
+
   it('persists tenant pricing rules and a location assignment', async () => {
     const tenantId = await createTenant('Bento rules', 'bento-rules')
     const productId = await createProduct(tenantId, { name: 'Monday lunch' })
@@ -246,7 +278,7 @@ describe('scheduled meal pricing', () => {
     ])
   })
 
-  it('lists a meal after its cutoff but refuses a late order', async () => {
+  it('hides a meal after its cutoff and refuses a late order', async () => {
     const tenantId = await createTenant('Visible closed meal', 'visible-closed-meal')
     const productId = await createProduct(tenantId, { name: 'Today lunch' })
     const [branch] = await db().select().from(branches).where(eq(branches.tenantId, tenantId)).limit(1)
@@ -258,7 +290,7 @@ describe('scheduled meal pricing', () => {
 
     const response = await getPublic('visible-closed-meal', '/products')
     const body = await response.json<{ products: Array<{ id: string }> }>()
-    expect(body.products.some((product) => product.id === productId)).toBe(true)
+    expect(body.products.some((product) => product.id === productId)).toBe(false)
     await expect(createPublicOrder(db(), tenantId, {
       idempotencyKey: newId('late-order'), customer: { name: 'Late customer', phone: '0180000005' },
       items: [{ productId, quantity: 1, serviceDate: today }],

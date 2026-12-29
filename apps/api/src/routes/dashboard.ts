@@ -12,6 +12,7 @@ import {
   accountKitchenDeliveries,
   accountOrderListSchedules,
   accountOrderListDeliveries,
+  accountOrderListDeliveryOrders,
   auditLogs,
   branchAliases,
   branches,
@@ -19,6 +20,7 @@ import {
   customers,
   memberships,
   notificationJobs,
+  notificationAttempts,
   orderItems,
   orders,
   productImages,
@@ -217,6 +219,7 @@ const regionSchema = z.object({
 })
 
 const nameUpdateSchema = z.object({ name: z.string().trim().min(1).max(120) })
+const branchMealPeriodsSchema = z.object({ availableMealPeriods: z.array(z.enum(['lunch', 'dinner'])).max(2) })
 
 dashboardRoutes.get('/regions', async (c) => {
   const tenantId = c.get('tenant').tenantId
@@ -338,7 +341,7 @@ dashboardRoutes.get('/branches', async (c) => {
     if (!region) return c.json({ error: 'not_found' }, 404)
   }
   const rows = await createDb(c.env)
-    .select({ id: branches.id, tenantId: branches.tenantId, regionId: branches.regionId, name: branches.name, slug: branches.slug, address: branches.address, isDefault: branches.isDefault, pricingRuleId: branches.pricingRuleId, deliveryPeriod: branches.deliveryPeriod, paymentQrKey: branches.paymentQrKey })
+    .select({ id: branches.id, tenantId: branches.tenantId, regionId: branches.regionId, name: branches.name, slug: branches.slug, address: branches.address, isDefault: branches.isDefault, pricingRuleId: branches.pricingRuleId, deliveryPeriod: branches.deliveryPeriod, availableMealPeriods: branches.availableMealPeriods, paymentQrKey: branches.paymentQrKey })
     .from(branches)
     .where(and(eq(branches.tenantId, tenantId), regionId ? eq(branches.regionId, regionId) : undefined))
     .orderBy(desc(branches.isDefault), asc(branches.name))
@@ -462,6 +465,18 @@ dashboardRoutes.patch('/branches/:branchId', requireRole('admin'), async (c) => 
     .where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId)))
   if (result.meta?.changes !== 1) return c.json({ error: 'not_found' }, 404)
   return c.json({ branchId, name: parsed.data.name })
+})
+
+dashboardRoutes.patch('/branches/:branchId/meal-periods', requireRole('admin'), async (c) => {
+  const parsed = branchMealPeriodsSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
+  const tenantId = c.get('tenant').tenantId
+  const branchId = c.req.param('branchId')
+  const periods = [...new Set(parsed.data.availableMealPeriods)]
+  const result = await createDb(c.env).update(branches).set({ availableMealPeriods: JSON.stringify(periods) })
+    .where(and(eq(branches.id, branchId), eq(branches.tenantId, tenantId)))
+  if (result.meta?.changes !== 1) return c.json({ error: 'not_found' }, 404)
+  return c.json({ branchId, availableMealPeriods: periods })
 })
 
 dashboardRoutes.delete('/branches/:branchId', requireRole('admin'), async (c) => {
@@ -912,6 +927,74 @@ dashboardRoutes.get('/orders/:orderId/payment-receipt', async (c) => {
   return new Response(object.body, { headers: { 'content-type': order.paymentReceiptContentType ?? object.httpMetadata?.contentType ?? 'application/octet-stream', 'content-disposition': disposition, 'cache-control': 'private, no-store' } })
 })
 
+dashboardRoutes.delete('/orders/:orderId', requireRole('admin'), async (c) => {
+  const tenantId = c.get('tenant').tenantId
+  const branch = await resolveBranch(c)
+  const region = await resolveRegion(c)
+  if (branch === false || region === false) return c.json({ error: 'not_found' }, 404)
+  const branchId = branch?.id ?? null
+  const orderId = c.req.param('orderId')
+  const db = createDb(c.env)
+  const regionPredicate = region
+    ? inArray(orders.branchId, db.select({ id: branches.id }).from(branches).where(and(eq(branches.tenantId, tenantId), eq(branches.regionId, region.id))))
+    : undefined
+  const predicate = scoped(orders, tenantId, and(optionalOrderBranchPredicate(orders, branchId), regionPredicate, eq(orders.id, orderId)))
+  const [order] = await db.select({ id: orders.id, customerId: orders.customerId, paymentReceiptKey: orders.paymentReceiptKey }).from(orders).where(predicate).limit(1)
+  if (!order) return c.json({ error: 'not_found' }, 404)
+
+  const [items, [tenantAccount]] = await Promise.all([
+    db.select({ serviceDate: orderItems.serviceDateSnapshot, period: orderItems.servicePeriodSnapshot })
+      .from(orderItems).where(and(eq(orderItems.tenantId, tenantId), eq(orderItems.orderId, orderId))),
+    db.select({ accountUserId: tenants.accountUserId }).from(tenants).where(eq(tenants.id, tenantId)).limit(1),
+  ])
+  const jobs = await db.select({ id: notificationJobs.id }).from(notificationJobs)
+    .where(and(eq(notificationJobs.tenantId, tenantId), eq(notificationJobs.orderId, orderId)))
+  const orderListDeliveries = await db.select({ deliveryId: accountOrderListDeliveryOrders.deliveryId })
+    .from(accountOrderListDeliveryOrders).where(eq(accountOrderListDeliveryOrders.orderId, orderId))
+  const [otherCustomerOrder] = await db.select({ id: orders.id }).from(orders)
+    .where(and(eq(orders.tenantId, tenantId), eq(orders.customerId, order.customerId), sql`${orders.id} <> ${orderId}`)).limit(1)
+
+  // Delete stored order documents before removing the DB references. PDF cache
+  // versions are discovered by order ID so older cached versions are removed too.
+  if (order.paymentReceiptKey) await c.env.DOCS_BUCKET.delete(order.paymentReceiptKey)
+  const pdfPrefix = `private/${tenantId}/orders/${orderId}-`
+  let cursor: string | undefined
+  do {
+    const page = await c.env.DOCS_BUCKET.list({ prefix: pdfPrefix, cursor })
+    const pdfKeys = page.objects.filter((object) => object.key.endsWith('.pdf')).map((object) => object.key)
+    if (pdfKeys.length) await c.env.DOCS_BUCKET.delete(pdfKeys)
+    cursor = page.truncated ? page.cursor : undefined
+  } while (cursor)
+
+  const deliverySlots = new Map<string, { date: string; period: 'lunch' | 'dinner' }>()
+  for (const item of items) {
+    if (item.serviceDate && item.period) deliverySlots.set(`${item.serviceDate}:${item.period}`, { date: item.serviceDate, period: item.period })
+  }
+  const statements: any[] = [
+    ...(jobs.length ? [db.delete(notificationAttempts).where(and(eq(notificationAttempts.tenantId, tenantId), inArray(notificationAttempts.jobId, jobs.map((job) => job.id))))] : []),
+    db.delete(notificationJobs).where(and(eq(notificationJobs.tenantId, tenantId), eq(notificationJobs.orderId, orderId))),
+    db.delete(accountOrderListDeliveryOrders).where(eq(accountOrderListDeliveryOrders.orderId, orderId)),
+    db.delete(orderItems).where(and(eq(orderItems.tenantId, tenantId), eq(orderItems.orderId, orderId))),
+    db.delete(auditLogs).where(and(eq(auditLogs.tenantId, tenantId), eq(auditLogs.targetType, 'order'), eq(auditLogs.targetId, orderId))),
+    db.delete(orders).where(predicate),
+    ...(!otherCustomerOrder ? [db.delete(customers).where(and(eq(customers.id, order.customerId), eq(customers.tenantId, tenantId)))] : []),
+  ]
+  if (tenantAccount?.accountUserId) {
+    for (const delivery of orderListDeliveries) {
+      statements.push(db.update(accountOrderListDeliveries)
+        .set({ orderCount: sql`max(0, ${accountOrderListDeliveries.orderCount} - 1)`, updatedAt: new Date() })
+        .where(and(eq(accountOrderListDeliveries.id, delivery.deliveryId), eq(accountOrderListDeliveries.accountUserId, tenantAccount.accountUserId), eq(accountOrderListDeliveries.status, 'sent'))))
+    }
+    for (const slot of deliverySlots.values()) {
+      statements.push(db.update(accountKitchenDeliveries)
+        .set({ orderCount: sql`max(0, ${accountKitchenDeliveries.orderCount} - 1)`, updatedAt: new Date() })
+        .where(and(eq(accountKitchenDeliveries.accountUserId, tenantAccount.accountUserId), eq(accountKitchenDeliveries.reportDate, slot.date), eq(accountKitchenDeliveries.period, slot.period), eq(accountKitchenDeliveries.status, 'sent'))))
+    }
+  }
+  await db.batch(statements as [any, ...any[]])
+  return c.json({ orderId, deleted: true })
+})
+
 dashboardRoutes.get('/orders/:orderId/pdf', requireRole('staff'), async (c) => {
   const tenantId = c.get('tenant').tenantId
   const branch = await resolveBranch(c)
@@ -1173,6 +1256,7 @@ const productSchema = z.object({
         name: z.string().trim().min(1).max(120),
         priceSen: z.number().int().min(0).max(100000000),
         isAvailable: z.boolean(),
+        maxQuantity: z.number().int().min(0).max(100).optional(),
         kitchenCategory: z.enum(addonKitchenCategories).nullable().optional(),
       })).max(100),
     }).refine((group) => group.minSelections <= group.maxSelections)).max(30),

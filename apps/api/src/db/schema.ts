@@ -102,6 +102,7 @@ export const branches = sqliteTable('branches', {
   isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
   pricingRuleId: text('pricing_rule_id').references(() => pricingRules.id),
   deliveryPeriod: text('delivery_period', { enum: ['lunch', 'dinner'] }),
+  availableMealPeriods: text('available_meal_periods').notNull().default('["lunch","dinner"]'),
   createdAt: integer('created_at', { mode: 'timestamp' })
     .notNull()
     .default(sql`(unixepoch())`),

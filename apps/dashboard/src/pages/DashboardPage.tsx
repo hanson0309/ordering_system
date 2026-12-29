@@ -15,6 +15,7 @@ import {
   getDashboardBranches,
   getDashboardRegions,
   getDashboardOrders,
+  deleteDashboardOrder,
   getDashboardOrderListDownloadUrl,
   sendDashboardOrderListNow,
   getDashboardProducts,
@@ -50,6 +51,7 @@ import {
   updateDashboardPricingRule,
   deleteDashboardPricingRule,
   assignDashboardBranchPricingRule,
+  updateDashboardBranchMealPeriods,
 } from '../lib/api'
 import type {
   DashboardCategory,
@@ -149,6 +151,7 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null)
   const [newOrderCount, setNewOrderCount] = useState(0)
   const [sendingOrderList, setSendingOrderList] = useState(false)
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null)
   const [orderDateFilter, setOrderDateFilter] = useState<OrderDateFilter>(() => {
     const today = malaysiaToday()
     return { dateScope: 'today', fromDate: today, toDate: today }
@@ -323,6 +326,26 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleDeleteOrder(order: DashboardOrder) {
+    if (!canManageCatalog || deletingOrderId) return
+    if (!window.confirm(t('Delete order "{number}"? This permanently removes its order data, payment receipt, PDF files, notification history, and kitchen report data.', { number: order.orderNumber }))) return
+    setDeletingOrderId(order.id)
+    setError(null)
+    setMessage(null)
+    try {
+      await deleteDashboardOrder(order.id, activeRegionId)
+      setOrders((current) => current.filter((item) => item.id !== order.id))
+      setRecentOrders((current) => current.filter((item) => item.id !== order.id))
+      setOrderTotal((current) => Math.max(0, current - 1))
+      setMessage(t('Order deleted.'))
+      await loadDashboard(undefined, undefined, orderDateFilter)
+    } catch {
+      setError(t('Order deletion failed.'))
+    } finally {
+      setDeletingOrderId(null)
+    }
+  }
+
   async function handleSendOrderListNow() {
     setSendingOrderList(true)
     setError(null)
@@ -387,8 +410,8 @@ export default function DashboardPage() {
           {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
           {message && <p role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</p>}
           {newOrderCount > 0 && <button type="button" onClick={() => { setNewOrderCount(0); setTab('orders') }} className="mb-4 w-full rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm font-medium text-amber-900">{t('There are {count} new orders. Click to view.', { count: newOrderCount })}</button>}
-          {tab === 'overview' && <Overview summary={summary} period={analyticsPeriod} analyticsLoading={analyticsLoading} onPeriodChange={handleAnalyticsPeriodChange} orders={recentOrders} onRetryNotification={handleRetryNotification} />}
-          {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} regionId={activeRegionId} canManage={canManageCatalog} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} onRetryNotification={handleRetryNotification} dateFilter={orderDateFilter} onDateFilterChange={handleOrderDateFilterChange} page={orderPage} total={orderTotal} pageLoading={orderPageLoading} onPageChange={handleOrderPageChange} /></div>}
+          {tab === 'overview' && <Overview summary={summary} period={analyticsPeriod} analyticsLoading={analyticsLoading} onPeriodChange={handleAnalyticsPeriodChange} orders={recentOrders} canDelete={canManageCatalog} deletingOrderId={deletingOrderId} onDeleteOrder={handleDeleteOrder} onRetryNotification={handleRetryNotification} />}
+          {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} regionId={activeRegionId} canManage={canManageCatalog} deletingOrderId={deletingOrderId} onDeleteOrder={handleDeleteOrder} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} onRetryNotification={handleRetryNotification} dateFilter={orderDateFilter} onDateFilterChange={handleOrderDateFilterChange} page={orderPage} total={orderTotal} pageLoading={orderPageLoading} onPageChange={handleOrderPageChange} /></div>}
           {tab === 'catalog' && <Catalog key={activeRegionId} regionName={regions.find((region) => region.id === activeRegionId)?.name ?? ''} products={products} categories={categories} pricingRules={pricingRules} regionId={activeRegionId} canManage={canManageCatalog && Boolean(activeRegionId)} onCreated={loadDashboard} />}
           {tab === 'stores' && <Stores tenantSlug={activeOrganization.slug} regions={regions} activeRegionId={activeRegionId} allBranches={allBranches} pricingRules={pricingRules} canManage={canManageCatalog} onBranchesChanged={loadDashboard} />}
           {tab === 'settings' && <div className="space-y-6"><Settings settings={settings} canManage={canManageCatalog} onSaved={loadDashboard} />{isPlatformAdmin && <WhatsAppSettings />}</div>}
@@ -400,17 +423,19 @@ export default function DashboardPage() {
   )
 }
 
-function Overview({ summary, period, analyticsLoading, onPeriodChange, orders, onRetryNotification }: { summary: DashboardSummary | null; period: DashboardAnalyticsPeriod; analyticsLoading: boolean; onPeriodChange: (period: DashboardAnalyticsPeriod) => Promise<void>; orders: DashboardOrder[]; onRetryNotification: (orderId: string) => Promise<void> }) {
+function Overview({ summary, period, analyticsLoading, onPeriodChange, orders, canDelete, deletingOrderId, onDeleteOrder, onRetryNotification }: { summary: DashboardSummary | null; period: DashboardAnalyticsPeriod; analyticsLoading: boolean; onPeriodChange: (period: DashboardAnalyticsPeriod) => Promise<void>; orders: DashboardOrder[]; canDelete: boolean; deletingOrderId: string | null; onDeleteOrder: (order: DashboardOrder) => Promise<void>; onRetryNotification: (orderId: string) => Promise<void> }) {
   const { t } = useLanguage()
   const periods: [DashboardAnalyticsPeriod, string][] = [['today', t('Today')], ['week', t('This week')], ['month', t('This month')]]
   const maxTrendValue = Math.max(...(summary?.trend.map((point) => point.totalSen) ?? [0]), 1)
-  return <div className="space-y-6"><section className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t('Data analysis')}</h2><p className="mt-1 text-sm text-slate-500">{t('Track orders, revenue, and product performance.')}</p></div><div className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">{periods.map(([key, label]) => <button key={key} type="button" onClick={() => void onPeriodChange(key)} disabled={analyticsLoading} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ${period === key ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}>{label}</button>)}</div></div></section><div className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Orders')}</p><p className="mt-2 text-2xl font-semibold">{summary?.orderCount ?? 0}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Sales')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.totalSen ?? 0)}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Average order value')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.averageOrderValueSen ?? 0)}</p></div></div><div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]"><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Order and sales trend')}</h2></div>{summary?.trend.length ? <div className="space-y-3 p-4">{summary.trend.map((point) => <div key={point.label} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3 text-sm"><span className="text-slate-500">{point.label}</span><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-amber-500" style={{ width: `${Math.max((point.totalSen / maxTrendValue) * 100, 3)}%` }} /></div><span className="text-right font-medium">{formatSen(point.totalSen)}</span></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Top products')}</h2></div>{summary?.topProducts.length ? <div className="divide-y divide-slate-100">{summary.topProducts.map((product, index) => <div key={product.name} className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-3"><span className="text-sm font-semibold text-slate-400">{index + 1}</span><span className="truncate font-medium">{product.name}</span></div><div className="shrink-0 text-right"><p className="text-sm font-medium">{product.quantity} {t('sold')}</p><p className="text-xs text-slate-400">{formatSen(product.totalSen)}</p></div></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section></div><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Recent orders')}</h2></div><OrdersTable orders={orders.slice(0, 8)} onRetryNotification={onRetryNotification} /></section></div>
+  return <div className="space-y-6"><section className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t('Data analysis')}</h2><p className="mt-1 text-sm text-slate-500">{t('Track orders, revenue, and product performance.')}</p></div><div className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">{periods.map(([key, label]) => <button key={key} type="button" onClick={() => void onPeriodChange(key)} disabled={analyticsLoading} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ${period === key ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}>{label}</button>)}</div></div></section><div className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Orders')}</p><p className="mt-2 text-2xl font-semibold">{summary?.orderCount ?? 0}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Sales')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.totalSen ?? 0)}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Average order value')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.averageOrderValueSen ?? 0)}</p></div></div><div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]"><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Order and sales trend')}</h2></div>{summary?.trend.length ? <div className="space-y-3 p-4">{summary.trend.map((point) => <div key={point.label} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3 text-sm"><span className="text-slate-500">{point.label}</span><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-amber-500" style={{ width: `${Math.max((point.totalSen / maxTrendValue) * 100, 3)}%` }} /></div><span className="text-right font-medium">{formatSen(point.totalSen)}</span></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Top products')}</h2></div>{summary?.topProducts.length ? <div className="divide-y divide-slate-100">{summary.topProducts.map((product, index) => <div key={product.name} className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-3"><span className="text-sm font-semibold text-slate-400">{index + 1}</span><span className="truncate font-medium">{product.name}</span></div><div className="shrink-0 text-right"><p className="text-sm font-medium">{product.quantity} {t('sold')}</p><p className="text-xs text-slate-400">{formatSen(product.totalSen)}</p></div></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section></div><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Recent orders')}</h2></div><OrdersTable orders={orders.slice(0, 8)} canDelete={canDelete} deletingOrderId={deletingOrderId} onDeleteOrder={onDeleteOrder} onRetryNotification={onRetryNotification} /></section></div>
 }
 
-function Orders({ orders, regionId, canManage, sendingOrderList, onSendOrderListNow, onRetryNotification, dateFilter, onDateFilterChange, page, total, pageLoading, onPageChange }: {
+function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, sendingOrderList, onSendOrderListNow, onRetryNotification, dateFilter, onDateFilterChange, page, total, pageLoading, onPageChange }: {
   orders: DashboardOrder[]
   regionId: string | null
   canManage: boolean
+  deletingOrderId: string | null
+  onDeleteOrder: (order: DashboardOrder) => Promise<void>
   sendingOrderList: boolean
   onSendOrderListNow: () => Promise<void>
   onRetryNotification: (orderId: string) => Promise<void>
@@ -457,7 +482,7 @@ function Orders({ orders, regionId, canManage, sendingOrderList, onSendOrderList
         {canManage && <button type="button" onClick={() => void onSendOrderListNow()} disabled={sendingOrderList} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{sendingOrderList ? t('Sending order list...') : t('Summarize and send now')}</button>}
       </div>
     </div>
-    <OrdersTable orders={orders} onRetryNotification={onRetryNotification} />
+    <OrdersTable orders={orders} canDelete={canManage} deletingOrderId={deletingOrderId} onDeleteOrder={onDeleteOrder} onRetryNotification={onRetryNotification} />
     {total > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-sm">
       <span className="text-slate-600">{t('Showing {from}–{to} of {total} orders', { from: page * ORDER_PAGE_SIZE + 1, to: page * ORDER_PAGE_SIZE + orders.length, total })}</span>
       <div className="flex gap-2">
@@ -468,7 +493,7 @@ function Orders({ orders, regionId, canManage, sendingOrderList, onSendOrderList
   </section>
 }
 
-function OrdersTable({ orders, onRetryNotification }: { orders: DashboardOrder[]; onRetryNotification: (orderId: string) => Promise<void> }) {
+function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetryNotification }: { orders: DashboardOrder[]; canDelete: boolean; deletingOrderId: string | null; onDeleteOrder: (order: DashboardOrder) => Promise<void>; onRetryNotification: (orderId: string) => Promise<void> }) {
   const { t, language } = useLanguage()
   if (orders.length === 0) return <p className="px-4 py-12 text-center text-sm text-slate-500">{t('No orders yet.')}</p>
   const notificationLabel = (status: string | null, error: string | null = null) => error === 'whatsapp_not_configured' ? (language === 'en' ? 'WhatsApp not configured' : 'WhatsApp 未配置') : error === 'whatsapp_rejected' ? (language === 'en' ? 'WhatsApp rejected' : 'WhatsApp 拒绝发送') : error === 'whatsapp_unreachable' ? (language === 'en' ? 'WhatsApp unavailable' : 'WhatsApp 暂时无法连接') : status === 'sent' ? (language === 'en' ? 'Accepted by WhatsApp' : 'WhatsApp 已接收') : status === 'failed' ? t('Failed') : status === 'retry_scheduled' ? t('Retry scheduled') : t('Pending')
@@ -484,6 +509,7 @@ function OrdersTable({ orders, onRetryNotification }: { orders: DashboardOrder[]
       <th className="px-4 py-3 font-medium">{t('Notification')}</th>
       <th className="px-4 py-3 font-medium">{t('Payment')}</th>
       <th className="px-4 py-3 font-medium">{t('File')}</th>
+      {canDelete && <th className="px-4 py-3 font-medium">{t('Delete')}</th>}
     </tr></thead>
     <tbody className="divide-y divide-slate-100">{orders.map((order) => <tr key={order.id}>
       <td className="px-4 py-3 font-medium">{order.orderNumber}</td>
@@ -496,6 +522,7 @@ function OrdersTable({ orders, onRetryNotification }: { orders: DashboardOrder[]
       <td className="px-4 py-3"><div className="flex items-center gap-2"><span className={`rounded-full px-2 py-1 text-xs font-medium ${order.notificationStatus === 'sent' ? 'bg-emerald-50 text-emerald-700' : order.notificationStatus === 'failed' ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'}`}>{notificationLabel(order.notificationStatus, order.notificationError)}</span>{order.notificationStatus === 'failed' && <button type="button" onClick={() => void onRetryNotification(order.id)} className="text-xs font-medium text-amber-700 hover:text-amber-900">{t('Retry')}</button>}</div></td>
       <td className="px-4 py-3">{order.hasPaymentReceipt ? <div className="flex flex-wrap items-center gap-2"><a href={getDashboardPaymentReceipt(order.id)} target="_blank" rel="noreferrer" className="text-sm font-medium text-emerald-700 hover:text-emerald-900">{t('Preview receipt')}</a><a href={getDashboardPaymentReceiptDownload(order.id)} className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download receipt')}</a></div> : order.paymentReceiptCleanupStatus === 'deleted' ? <span className="text-xs text-slate-400">{language === 'zh' ? '保留期后已删除' : 'Deleted after retention'}</span> : <span className="text-xs text-slate-400">{t('No receipt')}</span>}</td>
       <td className="px-4 py-3"><a href={`/api/dashboard/orders/${order.id}/pdf`} target="_blank" rel="noreferrer" className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download PDF')}</a></td>
+      {canDelete && <td className="px-4 py-3"><button type="button" disabled={deletingOrderId !== null} onClick={() => void onDeleteOrder(order)} className="text-sm font-medium text-red-700 hover:text-red-900 disabled:opacity-50">{deletingOrderId === order.id ? t('Deleting...') : t('Delete')}</button></td>}
     </tr>)}</tbody>
   </table></div>
 }
@@ -651,6 +678,16 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
     catch { setError('Location price rule could not be updated.') } finally { setSaving(false) }
   }
 
+  async function changeMealPeriods(branchId: string, period: 'lunch' | 'dinner', checked: boolean) {
+    const branch = allBranches.find((item) => item.id === branchId)
+    if (!branch) return
+    const current = branch.availableMealPeriods ?? ['lunch', 'dinner']
+    const next = checked ? [...new Set([...current, period])] : current.filter((item) => item !== period)
+    setSaving(true); setError(null)
+    try { await updateDashboardBranchMealPeriods(branchId, next); await onBranchesChanged() }
+    catch { setError('Meal periods could not be updated.') } finally { setSaving(false) }
+  }
+
   const regionViews = groupStoresForActiveRegion(regions, allBranches, activeRegionId)
   return <div className="space-y-6">
     <section className="max-w-3xl rounded-xl border border-slate-200 bg-white p-5">
@@ -678,6 +715,7 @@ function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules
                 {canManage && <button type="button" disabled={saving} onClick={() => void removeBranch(branch)} className="rounded border border-red-200 px-3 py-2 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50">{t('Delete store')}</button>}
               </div>
               {canManage && <div className="mt-3 flex justify-end"><label className="text-xs font-medium text-slate-600">Price rule <select value={branch.pricingRuleId ?? ''} disabled={saving} onChange={(event) => void changeBranchRule(branch.id, event.target.value)} className="ml-2 rounded border border-slate-300 bg-white px-2 py-1.5"><option value="">Not set</option>{pricingRules.filter((rule) => rule.isActive).map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}</select></label></div>}
+              <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-600"><span className="font-medium">{t('Meal period')}:</span>{(['lunch', 'dinner'] as const).map((period) => <label key={period} className="inline-flex items-center gap-1.5"><input type="checkbox" checked={(branch.availableMealPeriods ?? ['lunch', 'dinner']).includes(period)} disabled={!canManage || saving} onChange={(event) => void changeMealPeriods(branch.id, period, event.target.checked)} />{t(period === 'lunch' ? 'Lunch' : 'Dinner')}</label>)}</div>
             </div>) : <p className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-sm text-slate-500">{t('No stores in this region yet.')}</p>}
           </div>
           {canManage && <form onSubmit={(event) => void createBranch(event, region.id, stores.length)} className="mt-4 flex flex-wrap gap-3 border-t border-slate-200 pt-4"><input required value={branchDrafts[region.id] ?? ''} onChange={(event) => setBranchDrafts((current) => ({ ...current, [region.id]: event.target.value }))} placeholder={t('Store name')} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm" /><button type="submit" disabled={saving || !branchDrafts[region.id]?.trim()} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{t('Add store')}</button></form>}
@@ -938,7 +976,7 @@ function AddonConfigEditor({ config, onChange }: { config: DashboardAddonConfig;
     {config.groups.map((group) => <div key={group.id} className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
       <div className="grid gap-3 sm:grid-cols-[1fr_100px_100px_auto]"><label className="text-xs font-medium text-slate-600">Group name<input value={group.name} onChange={(event) => updateGroup(group.id, (item) => ({ ...item, name: event.target.value }))} placeholder="Toppings" className="mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><label className="text-xs font-medium text-slate-600">Min<input type="number" min="0" max="100" value={group.minSelections} onChange={(event) => updateGroup(group.id, (item) => ({ ...item, minSelections: Number(event.target.value), required: Number(event.target.value) > 0 }))} className="mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><label className="text-xs font-medium text-slate-600">Max<input type="number" min="0" max="100" value={group.maxSelections} onChange={(event) => updateGroup(group.id, (item) => ({ ...item, maxSelections: Math.max(item.minSelections, Number(event.target.value)) }))} className="mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><button type="button" onClick={() => onChange({ groups: config.groups.filter((item) => item.id !== group.id) })} aria-label="Delete group" className="self-end px-2 py-1.5 text-sm text-red-700">Delete</button></div>
       <label className="inline-flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={group.required} onChange={(event) => updateGroup(group.id, (item) => ({ ...item, required: event.target.checked, minSelections: event.target.checked ? Math.max(1, item.minSelections) : 0 }))} />Required</label>
-      <div className="space-y-2">{group.options.map((option) => <div key={option.id} className="grid items-center gap-2 sm:grid-cols-[1fr_130px_180px_auto_auto]"><input value={option.name} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, name: event.target.value }))} placeholder="Extra egg" aria-label="Add-on name" className="min-w-0 rounded border border-slate-300 px-2 py-1.5 text-sm" /><label className="text-xs text-slate-500">Price (RM)<input type="number" min="0" step="0.01" value={(option.priceSen / 100).toFixed(2)} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, priceSen: Math.max(0, Math.round(Number(event.target.value || 0) * 100)) }))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><KitchenCategorySelect addon value={option.kitchenCategory ?? null} onChange={(value) => updateOption(group.id, option.id, (item) => ({ ...item, kitchenCategory: (value || null) as AddonKitchenCategory | null }))} /><label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={option.isAvailable} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, isAvailable: event.target.checked }))} />Available</label><button type="button" aria-label="Delete option" onClick={() => updateGroup(group.id, (item) => ({ ...item, options: item.options.filter((entry) => entry.id !== option.id) }))} className="px-2 py-1.5 text-sm text-red-700">×</button></div>)}</div>
+      <div className="space-y-2">{group.options.map((option) => <div key={option.id} className="grid items-center gap-2 sm:grid-cols-[1fr_120px_100px_180px_auto_auto]"><input value={option.name} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, name: event.target.value }))} placeholder="Extra egg" aria-label="Add-on name" className="min-w-0 rounded border border-slate-300 px-2 py-1.5 text-sm" /><label className="text-xs text-slate-500">Price (RM)<input type="number" min="0" step="0.01" value={(option.priceSen / 100).toFixed(2)} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, priceSen: Math.max(0, Math.round(Number(event.target.value || 0) * 100)) }))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><label className="text-xs text-slate-500">Max quantity<input type="number" min="0" max="100" placeholder="No limit" value={option.maxQuantity ?? ''} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, maxQuantity: event.target.value === '' ? undefined : Math.max(0, Math.min(100, Number(event.target.value))) }))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label><KitchenCategorySelect addon value={option.kitchenCategory ?? null} onChange={(value) => updateOption(group.id, option.id, (item) => ({ ...item, kitchenCategory: (value || null) as AddonKitchenCategory | null }))} /><label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={option.isAvailable} onChange={(event) => updateOption(group.id, option.id, (item) => ({ ...item, isAvailable: event.target.checked }))} />Available</label><button type="button" aria-label="Delete option" onClick={() => updateGroup(group.id, (item) => ({ ...item, options: item.options.filter((entry) => entry.id !== option.id) }))} className="px-2 py-1.5 text-sm text-red-700">×</button></div>)}</div>
       <button type="button" onClick={() => updateGroup(group.id, (item) => ({ ...item, options: [...item.options, { id: crypto.randomUUID(), name: '', priceSen: 0, isAvailable: true }] }))} className="rounded border border-slate-300 px-2 py-1.5 text-xs">Add option</button>
     </div>)}
   </section>
@@ -950,6 +988,9 @@ function Settings({ settings, canManage, onSaved }: { settings: DashboardSetting
   const [storeSlug, setStoreSlug] = useState(settings?.tenant.slug ?? '')
   const [design, setDesign] = useState<'clean' | 'midnight' | 'warm'>('clean')
   const [tagline, setTagline] = useState('')
+  const [bankName, setBankName] = useState('')
+  const [bankAccountNumber, setBankAccountNumber] = useState('')
+  const [bankAccountName, setBankAccountName] = useState('')
   const [receiptRetentionDays, setReceiptRetentionDays] = useState(90)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -960,12 +1001,15 @@ function Settings({ settings, canManage, onSaved }: { settings: DashboardSetting
     const savedDesign = businessInfo?.design
     setDesign(savedDesign === 'midnight' || savedDesign === 'warm' ? savedDesign : 'clean')
     setTagline(typeof businessInfo?.tagline === 'string' ? businessInfo.tagline : '')
+    setBankName(typeof businessInfo?.bankName === 'string' ? businessInfo.bankName : '')
+    setBankAccountNumber(typeof businessInfo?.bankAccountNumber === 'string' ? businessInfo.bankAccountNumber : '')
+    setBankAccountName(typeof businessInfo?.bankAccountName === 'string' ? businessInfo.bankAccountName : '')
     setReceiptRetentionDays(settings?.settings.receiptRetentionDays ?? 90)
   }, [settings])
   async function save(event: FormEvent) {
     event.preventDefault(); setSaving(true); setError(null)
     try {
-      await updateDashboardSettings({ name: storeName.trim(), slug: storeSlug.trim().toLowerCase(), businessInfo: { ...(settings?.settings.businessInfo ?? {}), design, tagline: tagline.trim() || null }, receiptRetentionDays })
+      await updateDashboardSettings({ name: storeName.trim(), slug: storeSlug.trim().toLowerCase(), businessInfo: { ...(settings?.settings.businessInfo ?? {}), design, tagline: tagline.trim() || null, bankName: bankName.trim() || null, bankAccountNumber: bankAccountNumber.trim() || null, bankAccountName: bankAccountName.trim() || null }, receiptRetentionDays })
       await onSaved()
     } catch (err) {
       setError(err instanceof ApiError && err.code === 'slug_taken' ? t('This link name is already in use.') : err instanceof ApiError && err.code === 'invalid_input' ? t('Link names may only contain lowercase letters, numbers, and hyphens.') : t('Store settings could not be saved.'))
@@ -976,6 +1020,7 @@ function Settings({ settings, canManage, onSaved }: { settings: DashboardSetting
     <div><label htmlFor="store-slug" className="mb-1.5 block text-sm font-medium">{t('Public link name')}</label><div className="flex items-center"><span className="rounded-l-lg border border-r-0 border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">/</span><input id="store-slug" value={storeSlug} onChange={(event) => setStoreSlug(event.target.value)} disabled={!canManage} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={80} className="min-w-0 flex-1 rounded-r-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /></div><p className="mt-1 text-xs text-slate-400">{t('Use lowercase letters, numbers, and hyphens only.')}</p></div>
     <div><label htmlFor="store-design" className="mb-1.5 block text-sm font-medium">{t('Store style')}</label><select id="store-design" value={design} onChange={(event) => setDesign(event.target.value as typeof design)} disabled={!canManage} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100"><option value="clean">{t('Clean white')}</option><option value="midnight">{t('Midnight blue')}</option><option value="warm">{t('Warm orange')}</option></select></div>
     <div><label htmlFor="store-tagline" className="mb-1.5 block text-sm font-medium">{t('Welcome tagline (optional)')}</label><input id="store-tagline" value={tagline} onChange={(event) => setTagline(event.target.value)} disabled={!canManage} maxLength={160} placeholder={t('e.g. Freshly made every day')} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /></div>
+    <div className="border-t border-slate-200 pt-4"><h3 className="font-medium">{t('Bank transfer details')}</h3><p className="mt-1 text-xs text-slate-500">{t('These details appear on the customer payment page after an order is submitted.')}</p><div className="mt-3 space-y-3"><div><label htmlFor="bank-name" className="mb-1.5 block text-sm font-medium">{t('Bank name')}</label><input id="bank-name" value={bankName} onChange={(event) => setBankName(event.target.value)} disabled={!canManage} maxLength={120} placeholder={t('e.g. Maybank')} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /></div><div><label htmlFor="bank-account-number" className="mb-1.5 block text-sm font-medium">{t('Bank account number')}</label><input id="bank-account-number" value={bankAccountNumber} onChange={(event) => setBankAccountNumber(event.target.value)} disabled={!canManage} maxLength={80} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /></div><div><label htmlFor="bank-account-name" className="mb-1.5 block text-sm font-medium">{t('Account holder name')}</label><input id="bank-account-name" value={bankAccountName} onChange={(event) => setBankAccountName(event.target.value)} disabled={!canManage} maxLength={120} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100" /></div></div></div>
     <div><label htmlFor="receipt-retention-days" className="mb-1.5 block text-sm font-medium">{t('Payment receipt retention')}</label><select id="receipt-retention-days" value={receiptRetentionDays} onChange={(event) => setReceiptRetentionDays(Number(event.target.value))} disabled={!canManage} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 disabled:bg-slate-100"><option value={0}>{t('Keep indefinitely')}</option><option value={30}>{t('30 days')}</option><option value={90}>{t('90 days (recommended)')}</option><option value={180}>{t('180 days')}</option><option value={365}>{t('365 days')}</option></select><p className="mt-1 text-xs text-slate-400">{t('Only completed or cancelled order receipts are removed. Payment QR images are never deleted.')}</p></div>
     {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
     {canManage && <button type="submit" disabled={saving || !storeName.trim() || !storeSlug.trim()} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{saving ? t('Saving...') : t('Save settings')}</button>}

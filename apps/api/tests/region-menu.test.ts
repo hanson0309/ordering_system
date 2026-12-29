@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { orders, products } from '../src/db/schema'
+import { branches, orders, products } from '../src/db/schema'
 import { SELF, addMembership, createBranch, createRegion, createTenant, createUser, db, loginAndGetCookie } from './helpers'
 
 describe('region menu', () => {
@@ -15,6 +15,16 @@ describe('region menu', () => {
     await addMembership(owner, tenantId, 'owner')
     const cookie = await loginAndGetCookie('region-menu-owner@example.com')
     const headers = { cookie, 'content-type': 'application/json' }
+
+    const periodsUpdate = await SELF.fetch(`https://test.local/api/dashboard/branches/${first}/meal-periods`, {
+      method: 'PATCH', headers, body: JSON.stringify({ availableMealPeriods: ['lunch'] }),
+    })
+    expect(periodsUpdate.status).toBe(200)
+    const landingAfterPeriodUpdate = await SELF.fetch('https://test.local/api/public/region-menu/main')
+    const periodBody = await landingAfterPeriodUpdate.json<{ stores: { slug: string; availableMealPeriods: string[] }[] }>()
+    expect(periodBody.stores.find((store) => store.slug === 'k10')?.availableMealPeriods).toEqual(['lunch'])
+    expect(periodBody.stores.find((store) => store.slug === 'k12')?.availableMealPeriods).toEqual(['lunch', 'dinner'])
+    expect(await db().select({ availableMealPeriods: branches.availableMealPeriods }).from(branches).where(eq(branches.id, first))).toEqual([{ availableMealPeriods: '["lunch"]' }])
 
     const landing = await SELF.fetch('https://test.local/api/public/region-menu/main')
     expect(landing.status).toBe(200)
