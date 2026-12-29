@@ -208,7 +208,7 @@ describe('kitchen report and snapshots', () => {
 
   it('prints one compact sheet per period while omitting historical remarks', async () => {
     const lines = [
-      { ...line(), remark: 'No onion' },
+      { ...line({ customerName: 'Jes', orderNumber: 'ORD-MY8O47SR-S0DO' }), remark: 'No onion' },
       { ...line({ id: 'pm', orderId: 'pm', period: 'dinner' }), remark: 'Call on arrival' },
       line({ id: 'unknown', orderId: 'unknown', period: null, category: null, issues: ['unknown_period', 'unclassified_product'] }),
     ]
@@ -218,6 +218,8 @@ describe('kitchen report and snapshots', () => {
       const document = await PDFDocument.load(await renderKitchenPdf(report))
       expect(document.getPageCount()).toBe(3)
       const drawnText = drawSpy.mock.calls.map(([text]) => text).join(' ')
+      expect(drawnText).toContain('Jes')
+      expect(drawnText).not.toContain('ORD-MY8O47SR-S0DO')
       expect(drawnText).not.toContain('No onion')
       expect(drawnText).not.toContain('Call on arrival')
     } finally {

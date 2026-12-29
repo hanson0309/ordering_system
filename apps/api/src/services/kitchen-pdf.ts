@@ -150,7 +150,7 @@ export async function renderKitchenPdf(
         }
         return {
           quantity: String(order.mealCount),
-          names: wrap(order.customerName + '\n' + order.orderNumber, nameWidth - padding * 2, fontSize),
+          names: wrap(order.customerName, nameWidth - padding * 2, fontSize),
           details: details.flatMap((value) => wrap(value, detailsWidth - padding * 2, fontSize)),
         }
       })
