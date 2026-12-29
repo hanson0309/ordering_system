@@ -504,9 +504,31 @@ function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, s
 
 function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetryNotification }: { orders: DashboardOrder[]; canDelete: boolean; deletingOrderId: string | null; onDeleteOrder: (order: DashboardOrder) => Promise<void>; onRetryNotification: (orderId: string) => Promise<void> }) {
   const { t, language } = useLanguage()
+  const [hoveredReceipt, setHoveredReceipt] = useState<{ orderId: string; orderNumber: string; url: string } | null>(null)
+  const receiptHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => () => {
+    if (receiptHideTimer.current) clearTimeout(receiptHideTimer.current)
+  }, [])
+
+  const showReceiptPreview = (order: DashboardOrder) => {
+    if (receiptHideTimer.current) clearTimeout(receiptHideTimer.current)
+    setHoveredReceipt({ orderId: order.id, orderNumber: order.orderNumber, url: getDashboardPaymentReceipt(order.id) })
+  }
+
+  const scheduleReceiptPreviewHide = () => {
+    if (receiptHideTimer.current) clearTimeout(receiptHideTimer.current)
+    receiptHideTimer.current = setTimeout(() => setHoveredReceipt(null), 180)
+  }
+
+  const keepReceiptPreview = () => {
+    if (receiptHideTimer.current) clearTimeout(receiptHideTimer.current)
+  }
+
   if (orders.length === 0) return <p className="px-4 py-12 text-center text-sm text-slate-500">{t('No orders yet.')}</p>
   const notificationLabel = (status: string | null, error: string | null = null) => error === 'whatsapp_not_configured' ? (language === 'en' ? 'WhatsApp not configured' : 'WhatsApp 未配置') : error === 'whatsapp_rejected' ? (language === 'en' ? 'WhatsApp rejected' : 'WhatsApp 拒绝发送') : error === 'whatsapp_unreachable' ? (language === 'en' ? 'WhatsApp unavailable' : 'WhatsApp 暂时无法连接') : status === 'sent' ? (language === 'en' ? 'Accepted by WhatsApp' : 'WhatsApp 已接收') : status === 'failed' ? t('Failed') : status === 'retry_scheduled' ? t('Retry scheduled') : t('Pending')
-  return <div className="overflow-x-auto"><table className="w-full min-w-[1100px] text-left text-sm">
+  return <>
+  <div className="overflow-x-auto"><table className="w-full min-w-[1100px] text-left text-sm">
     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>
       <th className="px-4 py-3 font-medium">{t('Order')}</th>
       <th className="px-4 py-3 font-medium">{t('Order date (Malaysia time)')}</th>
@@ -529,11 +551,13 @@ function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetr
       <td className="px-4 py-3">{formatSen(order.totalSen)}</td>
       <td className="px-4 py-3 text-xs text-slate-500">{order.serviceSlots.length ? <div className="space-y-1">{order.serviceSlots.map(({ date, period }) => <div key={`${date}-${period ?? ''}`} className="whitespace-nowrap">{date.replaceAll('-', '/')} {period ? `· ${t(period === 'lunch' ? 'Lunch' : 'Dinner')}` : null}</div>)}</div> : t('Not specified')}</td>
       <td className="px-4 py-3"><div className="flex items-center gap-2"><span className={`rounded-full px-2 py-1 text-xs font-medium ${order.notificationStatus === 'sent' ? 'bg-emerald-50 text-emerald-700' : order.notificationStatus === 'failed' ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'}`}>{notificationLabel(order.notificationStatus, order.notificationError)}</span>{order.notificationStatus === 'failed' && <button type="button" onClick={() => void onRetryNotification(order.id)} className="text-xs font-medium text-amber-700 hover:text-amber-900">{t('Retry')}</button>}</div></td>
-      <td className="px-4 py-3">{order.hasPaymentReceipt ? <div className="flex flex-wrap items-center gap-2"><a href={getDashboardPaymentReceipt(order.id)} target="_blank" rel="noreferrer" className="text-sm font-medium text-emerald-700 hover:text-emerald-900">{t('Preview receipt')}</a><a href={getDashboardPaymentReceiptDownload(order.id)} className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download receipt')}</a></div> : order.paymentReceiptCleanupStatus === 'deleted' ? <span className="text-xs text-slate-400">{language === 'zh' ? '保留期后已删除' : 'Deleted after retention'}</span> : <span className="text-xs text-slate-400">{t('No receipt')}</span>}</td>
+      <td className="px-4 py-3">{order.hasPaymentReceipt ? <div className="flex flex-wrap items-center gap-2"><a href={getDashboardPaymentReceipt(order.id)} target="_blank" rel="noreferrer" onMouseEnter={() => showReceiptPreview(order)} onMouseLeave={scheduleReceiptPreviewHide} className="text-sm font-medium text-emerald-700 hover:text-emerald-900">{t('Preview receipt')}</a><a href={getDashboardPaymentReceiptDownload(order.id)} className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download receipt')}</a></div> : order.paymentReceiptCleanupStatus === 'deleted' ? <span className="text-xs text-slate-400">{language === 'zh' ? '保留期后已删除' : 'Deleted after retention'}</span> : <span className="text-xs text-slate-400">{t('No receipt')}</span>}</td>
       <td className="px-4 py-3"><a href={`/api/dashboard/orders/${order.id}/pdf`} target="_blank" rel="noreferrer" className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download PDF')}</a></td>
       {canDelete && <td className="px-4 py-3"><button type="button" disabled={deletingOrderId !== null} onClick={() => void onDeleteOrder(order)} className="text-sm font-medium text-red-700 hover:text-red-900 disabled:opacity-50">{deletingOrderId === order.id ? t('Deleting...') : t('Delete')}</button></td>}
     </tr>)}</tbody>
   </table></div>
+  {hoveredReceipt && <div role="presentation" onMouseEnter={keepReceiptPreview} onMouseLeave={scheduleReceiptPreviewHide} onMouseDown={(event) => { if (event.target === event.currentTarget) setHoveredReceipt(null) }} className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4"><section role="dialog" aria-modal="true" aria-labelledby="receipt-preview-title" className="pointer-events-auto flex h-[min(86vh,860px)] w-[min(88vw,760px)] max-w-full flex-col overflow-hidden rounded-xl bg-white shadow-2xl"><div className="flex items-center justify-between gap-4 border-b border-slate-200 px-4 py-3"><h2 id="receipt-preview-title" className="min-w-0 truncate text-sm font-semibold text-slate-900">{t('Preview receipt')} · {hoveredReceipt.orderNumber}</h2><button type="button" onClick={() => setHoveredReceipt(null)} aria-label={t('Close')} className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-600 hover:bg-slate-50">×</button></div><div className="min-h-0 flex-1 bg-slate-100 p-2"><iframe title={`${t('Preview receipt')} ${hoveredReceipt.orderNumber}`} src={hoveredReceipt.url} className="h-full w-full rounded border border-slate-200 bg-white" /></div></section></div>}
+  </>
 }
 
 function Stores({ tenantSlug, regions, activeRegionId, allBranches, pricingRules, canManage, onBranchesChanged }: { tenantSlug: string; regions: DashboardRegion[]; activeRegionId: string | null; allBranches: DashboardBranch[]; pricingRules: DashboardPricingRule[]; canManage: boolean; onBranchesChanged: (branchId?: string | null, regionId?: string | null) => Promise<void> }) {
