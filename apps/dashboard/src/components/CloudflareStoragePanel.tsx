@@ -55,9 +55,7 @@ export default function CloudflareStoragePanel() {
           {usage.r2.status === 'error' ? <p className="mt-3 text-sm text-red-700">{t('R2 usage is unavailable. Check token permissions and try again.')}</p> : <>
             <p className="mt-4 text-3xl font-semibold">{formatBytes(usage.r2.bytes)}</p>
             <p className="mt-1 text-sm text-slate-600">{t('{a} Class A and {b} Class B operations this period', { a: usage.r2.classA.toLocaleString(), b: usage.r2.classB.toLocaleString() })}</p>
-            <Meter used={usage.r2.bytes} limit={usage.r2.freeGbMonth * GB} />
-            <p className="mt-3 text-sm">{t('Remaining at current size: {amount}', { amount: formatBytes(Math.max(0, usage.r2.freeGbMonth * GB - usage.r2.bytes)) })}</p>
-            {usage.r2.bytes > usage.r2.freeGbMonth * GB && <p className="mt-1 text-sm font-medium text-red-700">{t('Above free storage by {amount}', { amount: formatBytes(usage.r2.bytes - usage.r2.freeGbMonth * GB) })}</p>}
+            <p className="mt-3 text-sm text-slate-600">{t('R2 Paid is usage-based. Storage and operations are billed by measured usage.')}</p>
             <div className="mt-4 rounded-lg bg-amber-50 p-3"><p className="text-sm text-amber-950">{t('Estimated R2 storage charge if held for one month')}: <strong>{formatUsd(usage.r2.monthlyStorageEstimateUsd)}</strong></p><p className="mt-1 text-xs text-amber-900">{t('Estimate uses Standard storage at US${rate}/GB-month for existing subscriptions. Actual billing uses daily peaks and rounding; operations and other Cloudflare charges are excluded.', { rate: usage.r2.rateUsdPerGbMonth })}</p></div>
             <p className="mt-3 text-xs text-slate-500">{t('{buckets} buckets · {objects} objects · measured {date}', { buckets: usage.r2.buckets, objects: usage.r2.objects, date: displayDate(usage.r2.measuredAt) })}</p>
           </>}
@@ -86,8 +84,8 @@ export default function CloudflareStoragePanel() {
           <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">{t('Live Cloudflare data')}</span>
         </div>
         {usage.workers.status === 'ok' ? <div className="mt-4 grid gap-4 md:grid-cols-2">
-          <div><p className="text-sm">{t('{used} / {limit} requests', { used: usage.workers.requests.toLocaleString(), limit: usage.workers.requestLimit.toLocaleString() })}</p><Meter used={usage.workers.requests} limit={usage.workers.requestLimit} /></div>
-          <div><p className="text-sm">{t('{used} / {limit} CPU time', { used: `${(usage.workers.cpuTimeMs / 1000).toFixed(2)} s`, limit: `${(usage.workers.cpuTimeLimitMs / 1000).toFixed(0)} s` })}</p><Meter used={usage.workers.cpuTimeMs} limit={usage.workers.cpuTimeLimitMs} /></div>
+          <div><p className="text-sm">{t('{used} requests', { used: usage.workers.requests.toLocaleString() })}</p></div>
+          <div><p className="text-sm">{t('{used} CPU time', { used: `${(usage.workers.cpuTimeMs / 1000).toFixed(2)} s` })}</p></div>
         </div> : <p className="mt-3 text-sm text-red-700">{t('Workers usage is unavailable. Check token permissions and try again.')}</p>}
         <p className="mt-4 text-xs text-slate-500">{t('Billing period: {start} – {end}', { start: displayDate(usage.period.start), end: displayDate(usage.period.end) })}</p>
       </section>

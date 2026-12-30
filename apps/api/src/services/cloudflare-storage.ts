@@ -15,7 +15,7 @@ export interface StorageUsage {
   plans: { workers: string; r2: string; billingRead: boolean }
   r2: { status: 'ok'; bytes: number; objects: number; buckets: number; measuredAt: string; classA: number; classB: number; freeGbMonth: number; freeClassA: number; freeClassB: number; rateUsdPerGbMonth: number; monthlyStorageEstimateUsd: number } | { status: 'error' }
   d1: { status: 'ok'; bytes: number; databases: number; rowsRead: number; rowsWritten: number; databaseLimit: number; rowsReadLimit: number; rowsWrittenLimit: number; storageLimitBytes: number; storageChargeUsd: 0 } | { status: 'error' }
-  workers: { status: 'ok'; requests: number; cpuTimeMs: number; requestLimit: number; cpuTimeLimitMs: number } | { status: 'error' }
+  workers: { status: 'ok'; requests: number; cpuTimeMs: number } | { status: 'error' }
 }
 
 function validSize(value: unknown): number {
@@ -185,7 +185,7 @@ async function readWorkers(accountId: string, token: string, start: string, end:
   let requests = 0
   let cpuTimeMs = 0
   for (const row of rows) { requests += validSize(row.count); cpuTimeMs += validSize(row.sum?.cpuTimeUs) / 1000 }
-  return { status: 'ok', requests, cpuTimeMs, requestLimit: 10_000_000, cpuTimeLimitMs: 30_000_000 }
+  return { status: 'ok', requests, cpuTimeMs }
 }
 
 async function readBilling(accountId: string, token: string): Promise<{ workers: string; r2: string; start: string; end: string } | null> {
