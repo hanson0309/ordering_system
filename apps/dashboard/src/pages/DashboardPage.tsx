@@ -135,7 +135,6 @@ export default function DashboardPage() {
   const [analyticsLoading, setAnalyticsLoading] = useState(false)
   const [orders, setOrders] = useState<DashboardOrder[]>([])
   const [recentOrders, setRecentOrders] = useState<DashboardOrder[]>([])
-  const recentOrdersRef = useRef<DashboardOrder[]>([])
   const [orderTotal, setOrderTotal] = useState(0)
   const [orderPage, setOrderPage] = useState(0)
   const [orderPageLoading, setOrderPageLoading] = useState(false)
@@ -154,17 +153,12 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [newOrderCount, setNewOrderCount] = useState(0)
   const [sendingOrderList, setSendingOrderList] = useState(false)
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null)
   const [orderDateFilter, setOrderDateFilter] = useState<OrderDateFilter>(() => {
     const today = malaysiaToday()
     return { dateBasis: 'service', dateScope: 'today', fromDate: today, toDate: today }
   })
-
-  useEffect(() => {
-    recentOrdersRef.current = recentOrders
-  }, [recentOrders])
 
   const activeOrganization = useMemo(
     () => organizations.find((organization) => organization.tenantId === activeTenantId) ?? null,
@@ -240,54 +234,6 @@ export default function DashboardPage() {
   useEffect(() => {
     void loadDashboard()
   }, [])
-
-  useEffect(() => {
-    if (!activeOrganization || loading || orderPageLoading) return
-    let active = true
-    let inFlight = false
-
-    if (tab !== 'overview' && tab !== 'orders') return
-
-    const refresh = async () => {
-      if (!active || document.visibilityState === 'hidden' || inFlight) return
-      inFlight = true
-      const requestEpoch = orderRequestEpoch.current
-      try {
-        const [summaryRes, ordersRes, recentRes] = await Promise.all([
-          tab === 'overview' ? getDashboardSummary(null, analyticsPeriod, activeRegionId) : Promise.resolve(null),
-          tab === 'orders' ? getDashboardOrders(orderQuery(activeRegionId, orderDateFilter, orderPage)) : Promise.resolve(null),
-          getDashboardOrders({ limit: 8, regionId: activeRegionId, dateScope: 'all' }),
-        ])
-        if (!active || requestEpoch !== orderRequestEpoch.current) return
-        const previousIds = new Set(recentOrdersRef.current.map((order) => order.id))
-        const newOrders = recentRes.orders.filter((order) => !previousIds.has(order.id) && order.status === 'pending')
-        if (newOrders.length > 0) setNewOrderCount((count) => count + newOrders.length)
-        if (summaryRes) setSummary(summaryRes)
-        if (ordersRes) {
-          setOrders(displayOrders(ordersRes.orders))
-          setOrderTotal(ordersRes.pagination.total)
-        }
-        setRecentOrders(displayOrders(recentRes.orders))
-      } catch {
-        // The regular dashboard request will surface an auth or server error.
-      } finally {
-        inFlight = false
-      }
-    }
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void refresh()
-    }
-
-    void refresh()
-    const interval = window.setInterval(() => void refresh(), 30000)
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => {
-      active = false
-      window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
-    }
-  }, [activeOrganization, activeRegionId, analyticsPeriod, loading, orderPageLoading, orderPage, orderDateFilter, tab])
 
   async function handleAnalyticsPeriodChange(period: DashboardAnalyticsPeriod) {
     setAnalyticsPeriod(period)
@@ -440,7 +386,6 @@ export default function DashboardPage() {
         <main className="min-w-0 flex-1">
           {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
           {message && <p role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</p>}
-          {newOrderCount > 0 && <button type="button" onClick={() => { setNewOrderCount(0); setTab('orders') }} className="mb-4 w-full rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm font-medium text-amber-900">{t('There are {count} new orders. Click to view.', { count: newOrderCount })}</button>}
           {tab === 'overview' && <Overview summary={summary} period={analyticsPeriod} analyticsLoading={analyticsLoading} onPeriodChange={handleAnalyticsPeriodChange} orders={recentOrders} canDelete={canManageCatalog} deletingOrderId={deletingOrderId} onDeleteOrder={handleDeleteOrder} onRetryNotification={handleRetryNotification} />}
           {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} regionId={activeRegionId} canManage={canManageCatalog} deletingOrderId={deletingOrderId} onDeleteOrder={handleDeleteOrder} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} onRetryNotification={handleRetryNotification} dateFilter={orderDateFilter} onDateFilterChange={handleOrderDateFilterChange} page={orderPage} total={orderTotal} pageLoading={orderPageLoading} onPageChange={handleOrderPageChange} /></div>}
           {tab === 'catalog' && <Catalog key={activeRegionId} regionName={regions.find((region) => region.id === activeRegionId)?.name ?? ''} products={products} categories={categories} pricingRules={pricingRules} regionId={activeRegionId} canManage={canManageCatalog && Boolean(activeRegionId)} onCreated={loadDashboard} />}
