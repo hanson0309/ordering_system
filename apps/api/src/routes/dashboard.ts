@@ -686,47 +686,45 @@ dashboardRoutes.get('/summary', async (c) => {
     ? inArray(orders.branchId, db.select({ id: branches.id }).from(branches).where(and(eq(branches.tenantId, tenantId), eq(branches.regionId, region.id))))
     : undefined
   const rangePredicate = and(optionalOrderBranchPredicate(orders, branchId), regionPredicate, gte(orders.createdAt, range.start), lt(orders.createdAt, range.end))
-  const analyticsOrders = await db
-    .select({ id: orders.id, createdAt: orders.createdAt, totalSen: orders.totalSen })
-    .from(orders)
-    .where(scoped(orders, tenantId, rangePredicate))
+  // Aggregate in D1 instead of loading every order and item into the Worker.
+  // This keeps the response shape the same while avoiding a CPU spike as the
+  // selected month or week grows.
+  const trendLabel = sql<string>`strftime(${range.granularity === 'hour' ? '%H:00' : '%Y-%m-%d'}, ${orders.createdAt}, 'unixepoch', '+8 hours')`
+  const [trendRows, topProductRows] = await Promise.all([
+    db.select({
+      label: trendLabel,
+      orderCount: sql<number>`count(*)`,
+      totalSen: sql<number>`coalesce(sum(${orders.totalSen}), 0)`,
+    })
+      .from(orders)
+      .where(scoped(orders, tenantId, rangePredicate))
+      .groupBy(trendLabel)
+      .orderBy(asc(trendLabel)),
+    db.select({
+      name: orderItems.productNameSnapshot,
+      quantity: sql<number>`coalesce(sum(${orderItems.quantity}), 0)`,
+      totalSen: sql<number>`coalesce(sum(${orderItems.quantity} * ${orderItems.unitPriceSenSnapshot}), 0)`,
+    })
+      .from(orderItems)
+      .innerJoin(orders, eq(orders.id, orderItems.orderId))
+      .where(and(eq(orderItems.tenantId, tenantId), eq(orders.tenantId, tenantId), rangePredicate))
+      .groupBy(orderItems.productNameSnapshot)
+      .orderBy(
+        desc(sql`sum(${orderItems.quantity})`),
+        desc(sql`sum(${orderItems.quantity} * ${orderItems.unitPriceSenSnapshot})`),
+      )
+      .limit(5),
+  ])
 
-  const trend = new Map<string, { orderCount: number; totalSen: number }>()
-  for (const order of analyticsOrders) {
-    const malaysiaTime = new Date(order.createdAt.getTime() + MALAYSIA_OFFSET_MS)
-    const key = range.granularity === 'hour'
-      ? `${String(malaysiaTime.getUTCHours()).padStart(2, '0')}:00`
-      : malaysiaTime.toISOString().slice(0, 10)
-    const point = trend.get(key) ?? { orderCount: 0, totalSen: 0 }
-    point.orderCount += 1
-    point.totalSen += order.totalSen
-    trend.set(key, point)
-  }
-
-  const itemRows = await db
-    .select({ productName: orderItems.productNameSnapshot, quantity: orderItems.quantity, unitPriceSen: orderItems.unitPriceSenSnapshot })
-    .from(orderItems)
-    .innerJoin(orders, eq(orders.id, orderItems.orderId))
-    .where(and(eq(orderItems.tenantId, tenantId), eq(orders.tenantId, tenantId), rangePredicate))
-  const topProducts = new Map<string, { quantity: number; totalSen: number }>()
-  for (const item of itemRows) {
-    const product = topProducts.get(item.productName) ?? { quantity: 0, totalSen: 0 }
-    product.quantity += item.quantity
-    product.totalSen += item.quantity * item.unitPriceSen
-    topProducts.set(item.productName, product)
-  }
-
-  const totalSen = analyticsOrders.reduce((sum, order) => sum + order.totalSen, 0)
+  const orderCount = trendRows.reduce((sum, row) => sum + Number(row.orderCount), 0)
+  const totalSen = trendRows.reduce((sum, row) => sum + Number(row.totalSen), 0)
   return c.json({
     period,
-    orderCount: analyticsOrders.length,
+    orderCount,
     totalSen,
-    averageOrderValueSen: analyticsOrders.length > 0 ? Math.round(totalSen / analyticsOrders.length) : 0,
-    trend: [...trend.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, values]) => ({ label, ...values })),
-    topProducts: [...topProducts.entries()]
-      .sort(([, a], [, b]) => b.quantity - a.quantity || b.totalSen - a.totalSen)
-      .slice(0, 5)
-      .map(([name, values]) => ({ name, ...values })),
+    averageOrderValueSen: orderCount > 0 ? Math.round(totalSen / orderCount) : 0,
+    trend: trendRows.map((row) => ({ label: row.label, orderCount: Number(row.orderCount), totalSen: Number(row.totalSen) })),
+    topProducts: topProductRows.map((row) => ({ name: row.name, quantity: Number(row.quantity), totalSen: Number(row.totalSen) })),
   })
 })
 
