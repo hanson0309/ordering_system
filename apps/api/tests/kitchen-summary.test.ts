@@ -241,7 +241,7 @@ describe('kitchen report and snapshots', () => {
 
   it('prints one compact sheet per period while omitting historical remarks', async () => {
     const lines = [
-      { ...line({ customerName: 'Jes', orderNumber: 'ORD-MY8O47SR-S0DO', addons: [
+      { ...line({ customerName: 'Jes', orderNumber: 'ORD-MY8O47SR-S0DO', productName: 'Wednesday Lunch Bento', addons: [
         { name: '+ Rice', groupName: 'Add-ons', category: 'rice_small', quantity: 1, unitPriceSen: 0 },
         { name: '- Rice', groupName: 'Add-ons', category: 'other', quantity: 1, unitPriceSen: 0 },
         { name: 'x Capsicum', groupName: 'Add-ons', category: 'other', quantity: 1, unitPriceSen: 0 },
@@ -261,6 +261,7 @@ describe('kitchen report and snapshots', () => {
       expect(drawnText).toContain('+ Rice x 1')
       expect(drawnText).toContain('Kurang nasi x 1')
       expect(drawnText).toContain('x Capsicum x 1')
+      expect(drawnText).not.toContain('Wednesday Lunch Bento')
       expect(drawnText).not.toContain('+ + Rice')
       expect(drawnText).not.toContain('+ - Rice')
       expect(drawnText).not.toContain('+ x Capsicum')

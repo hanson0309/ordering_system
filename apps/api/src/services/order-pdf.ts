@@ -270,6 +270,7 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
   const cardFill = rgb(1, 0.91, 0.62)
   const gridLine = rgb(0.9, 0.83, 0.59)
   const textColor = rgb(0.08, 0.1, 0.14)
+  const syntheticBold = Boolean(options.fontBytes)
   const safeText = (value: string) => options.fontBytes ? pdfText(value) : fallbackPdfText(value)
   const truncate = (value: string, maxWidth: number, size: number, font = regular) => {
     const text = safeText(value)
@@ -280,17 +281,21 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
     return end > 0 ? `${text.slice(0, end)}${suffix}` : suffix
   }
   const draw = (page: ReturnType<PDFDocument['addPage']>, text: string, x: number, y: number, size: number, font = regular, color = textColor, maxWidth?: number) => {
-    page.drawText(maxWidth === undefined ? safeText(text) : truncate(text, maxWidth, size, font), { x, y, size, font, color })
+    const value = maxWidth === undefined ? safeText(text) : truncate(text, maxWidth, size, font)
+    page.drawText(value, { x, y, size, font, color })
+    if (syntheticBold && font === bold) page.drawText(value, { x: x + 0.22, y, size, font, color })
   }
   const drawFitted = (page: ReturnType<PDFDocument['addPage']>, text: string, x: number, y: number, size: number, font = regular, color = textColor, maxWidth?: number) => {
     const value = safeText(text)
     if (maxWidth === undefined || font.widthOfTextAtSize(value, size) <= maxWidth) {
       page.drawText(value, { x, y, size, font, color })
+      if (syntheticBold && font === bold) page.drawText(value, { x: x + 0.22, y, size, font, color })
       return
     }
     let fittedSize = size
     while (fittedSize > 2.8 && font.widthOfTextAtSize(value, fittedSize) > maxWidth) fittedSize -= 0.2
     page.drawText(value, { x, y, size: fittedSize, font, color })
+    if (syntheticBold && font === bold) page.drawText(value, { x: x + 0.22, y, size: fittedSize, font, color })
   }
   const labelWidth = 17
   const contentWidth = cardWidth - labelWidth
@@ -331,9 +336,9 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
       const rowHeight = 13
       const rowY = cursor - rowHeight
       const packetCount = order.items.reduce((total, item) => total + item.quantity, 0)
-      drawFitted(page, order.customerName, contentX + 3, cursor - 10, 7, regular, textColor, nameWidth - 6)
-      draw(page, String(packetCount), contentX + nameWidth + 9, cursor - 10, 7, regular, textColor)
-      drawFitted(page, formatOrderListAddOns(order), contentX + nameWidth + packetWidth + 3, cursor - 10, 7, regular, textColor, addOnsWidth - 6)
+      drawFitted(page, order.customerName, contentX + 3, cursor - 10, 7, bold, textColor, nameWidth - 6)
+      draw(page, String(packetCount), contentX + nameWidth + 9, cursor - 10, 7, bold, textColor)
+      drawFitted(page, formatOrderListAddOns(order), contentX + nameWidth + packetWidth + 3, cursor - 10, 7, bold, textColor, addOnsWidth - 6)
       page.drawLine({ start: { x: contentX, y: rowY }, end: { x: x + cardWidth, y: rowY }, thickness: 0.35, color: gridLine })
       page.drawLine({ start: { x: contentX + nameWidth, y: rowY }, end: { x: contentX + nameWidth, y: cursor }, thickness: 0.35, color: gridLine })
       page.drawLine({ start: { x: contentX + nameWidth + packetWidth, y: rowY }, end: { x: contentX + nameWidth + packetWidth, y: cursor }, thickness: 0.35, color: gridLine })
@@ -368,7 +373,7 @@ export async function renderOrderListPdf(data: { organizationName: string; busin
           const displayName = /^(?:[+\-]\s*|x\s+)/i.test(optionName)
             ? formatKitchenAddonDisplayName(optionName, 'ms')
             : optionName
-          drawFitted(page, displayName, x + 7, rowY, 8, regular, textColor, columnWidth - 45)
+          drawFitted(page, displayName, x + 7, rowY, 8, bold, textColor, columnWidth - 45)
           draw(page, String(entry.quantity), x + columnWidth - 30, rowY, 8, bold, textColor, 23)
           page.drawLine({ start: { x, y: rowY - 4 }, end: { x: x + columnWidth, y: rowY - 4 }, thickness: 0.3, color: gridLine })
         })

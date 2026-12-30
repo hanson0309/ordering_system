@@ -13,6 +13,8 @@ export async function renderKitchenPdf(
   const document = await PDFDocument.create()
   document.registerFontkit(fontkit)
   const font = fontBytes ? await document.embedFont(fontBytes, { subset: true }) : await document.embedFont(StandardFonts.Helvetica)
+  const boldFont = fontBytes ? font : await document.embedFont(StandardFonts.HelveticaBold)
+  const syntheticBold = Boolean(fontBytes)
   const text = (zh: string, en: string, ms: string) => language === 'zh' ? zh : language === 'ms' ? ms : en
   const safe = (value: string) => fontBytes ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '') : value.replace(/[^\x20-\x7e\n]/g, '?')
   const width = 842, height = 595, margin = 20, bottom = 30
@@ -26,17 +28,22 @@ export async function renderKitchenPdf(
     for (const paragraph of safe(value).split(/\r?\n/)) {
       let current = ''
       for (const char of paragraph) {
-        if (current && font.widthOfTextAtSize(current + char, size) > maxWidth) { result.push(current); current = '' }
+        if (current && boldFont.widthOfTextAtSize(current + char, size) > maxWidth) { result.push(current); current = '' }
         current += char
       }
       result.push(current)
     }
     return result
   }
-  const draw = (value: string, x: number, y: number, size = 8.3, color = ink) => page.drawText(safe(value), { x, y, size, font, color })
+  const draw = (value: string, x: number, y: number, size = 8.3, color = ink) => {
+    const textValue = safe(value)
+    const textFont = color === ink ? boldFont : font
+    page.drawText(textValue, { x, y, size, font: textFont, color })
+    if (syntheticBold && color === ink) page.drawText(textValue, { x: x + 0.22, y, size, font: textFont, color })
+  }
   const box = (x: number, top: number, w: number, h: number, fill = pale) => page.drawRectangle({ x, y: top - h, width: w, height: h, color: fill })
   const line = (x1: number, y1: number, x2: number, y2: number) => page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness: 0.35, color: rule })
-  const right = (value: string, x: number, y: number, size = 8.3) => draw(value, x - font.widthOfTextAtSize(safe(value), size), y, size)
+  const right = (value: string, x: number, y: number, size = 8.3) => draw(value, x - boldFont.widthOfTextAtSize(safe(value), size), y, size)
   const weekdays = language === 'ms'
     ? ['AHAD', 'ISNIN', 'SELASA', 'RABU', 'KHAMIS', 'JUMAAT', 'SABTU']
     : ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
@@ -144,7 +151,6 @@ export async function renderKitchenPdf(
       const rows = group.orders.map((order) => {
         const details: string[] = []
         for (const item of order.lines) {
-          details.push(item.productName + ' x ' + item.quantity)
           for (const addon of item.addons) details.push(formatKitchenAddonDisplayName(addon.name, language) + ' x ' + addon.quantity)
           if (item.issues.length) details.push('* ' + item.issues.map((issue) => kitchenIssueLabels[issue]?.[language] ?? issue).join('; '))
         }
@@ -214,8 +220,10 @@ export async function renderKitchenPdf(
   }
   const pages = document.getPages()
   pages.forEach((p, index) => {
-    p.drawText(safe(text('备餐单 | 各时段分开统计 | 续页勿重复相加', 'KITCHEN PREPARATION | Separate periods | Do not add repeated totals', 'PERSEDIAAN DAPUR | Asingkan waktu hidangan | Jangan tambah jumlah berulang')), { x: margin, y: 14, size: 7, font, color: ink })
-    p.drawText((index + 1) + ' / ' + pages.length, { x: width - 52, y: 14, size: 8, font, color: ink })
+    const footer = safe(text('备餐单 | 各时段分开统计 | 续页勿重复相加', 'KITCHEN PREPARATION | Separate periods | Do not add repeated totals', 'PERSEDIAAN DAPUR | Asingkan waktu hidangan | Jangan tambah jumlah berulang'))
+    p.drawText(footer, { x: margin, y: 14, size: 7, font: boldFont, color: ink })
+    if (syntheticBold) p.drawText(footer, { x: margin + 0.22, y: 14, size: 7, font: boldFont, color: ink })
+    p.drawText((index + 1) + ' / ' + pages.length, { x: width - 52, y: 14, size: 8, font: boldFont, color: ink })
   })
   return document.save()
 }
