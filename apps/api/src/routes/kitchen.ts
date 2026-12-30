@@ -22,7 +22,11 @@ async function serve(c: KitchenContext, action: 'preview' | 'pdf' | 'send') {
   const parsed = filterSchema.safeParse(c.req.query())
   if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
   try {
-    const report = await getKitchenReport(createDb(c.env), c.get('tenant').tenantId, parsed.data)
+    // PDF downloads only need the current report; hashing the full report is avoidable CPU work.
+    // Keep the revision calculation for preview/send, where it protects an explicit send action.
+    const report = await getKitchenReport(createDb(c.env), c.get('tenant').tenantId, parsed.data, new Date(), {
+      computeRevision: action !== 'pdf',
+    })
     if (action === 'preview') return c.json(report, 200, { 'cache-control': 'no-store' })
     let revision = c.req.query('revision')
     let language: KitchenReportLanguage = languageSchema.catch('en').parse(c.req.query('language'))
@@ -36,7 +40,7 @@ async function serve(c: KitchenContext, action: 'preview' | 'pdf' | 'send') {
       revision = body.data.revision
       language = body.data.language
     }
-    if (revision && revision !== report.revision) return c.json({ error: 'report_changed' }, 409)
+    if (action !== 'pdf' && revision && revision !== report.revision) return c.json({ error: 'report_changed' }, 409)
     if (action === 'send' && !report.lines.length) return c.json({ error: 'no_orders' }, 409)
     const font = await loadOrderPdfFont(c.env.DOCS_BUCKET)
     if (!font) return c.json({ error: 'pdf_font_not_configured' }, 503)

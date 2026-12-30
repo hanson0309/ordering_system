@@ -63,7 +63,13 @@ export function summarizeKitchenLines(lines: KitchenLine[]): KitchenSummaryRow[]
   })
 }
 
-export async function getKitchenReport(db: Db, tenantId: string, filters: KitchenFilters, now = new Date()): Promise<KitchenReport> {
+export async function getKitchenReport(
+  db: Db,
+  tenantId: string,
+  filters: KitchenFilters,
+  now = new Date(),
+  options: { computeRevision?: boolean } = {},
+): Promise<KitchenReport> {
   const [tenant] = await db.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId)).limit(1)
   if (!tenant) throw new KitchenScopeError()
   const [region] = filters.regionId ? await db.select().from(regions)
@@ -131,6 +137,7 @@ export async function getKitchenReport(db: Db, tenantId: string, filters: Kitche
     issueCount: lines.filter((line) => line.issues.length > 0).length,
     rows: summarizeKitchenLines(lines), lines,
   }
+  if (options.computeRevision === false) return { ...report, revision: '' }
   const { generatedAt: _generatedAt, ...stable } = report
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(stable)))
   return { ...report, revision: [...new Uint8Array(hash)].map((value) => value.toString(16).padStart(2, '0')).join('') }

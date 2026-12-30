@@ -224,7 +224,7 @@ describe('kitchen report and snapshots', () => {
     const pdfSpy = vi.spyOn(kitchenPdf, 'renderKitchenPdf').mockResolvedValue(new Uint8Array([37, 80, 68, 70]))
     const sendSpy = vi.spyOn(notifications, 'sendKitchenDocument').mockResolvedValue(undefined)
     try {
-      const download = await SELF.fetch(`${endpoint}/pdf?date=${date}&revision=${report.revision}`, { headers: { cookie } })
+      const download = await SELF.fetch(`${endpoint}/pdf?date=${date}`, { headers: { cookie } })
       expect(download.status).toBe(200)
       expect(download.headers.get('content-type')).toBe('application/pdf')
       const send = () => SELF.fetch(`${endpoint}/send?date=${date}`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: report.revision }) })
