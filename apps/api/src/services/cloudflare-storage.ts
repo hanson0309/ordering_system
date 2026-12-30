@@ -14,7 +14,7 @@ export interface StorageUsage {
   period: { start: string; end: string; source: 'billing' | 'calendar' }
   plans: { workers: string; r2: string; billingRead: boolean }
   r2: { status: 'ok'; bytes: number; objects: number; buckets: number; measuredAt: string; classA: number; classB: number; freeGbMonth: number; freeClassA: number; freeClassB: number; rateUsdPerGbMonth: number; monthlyStorageEstimateUsd: number } | { status: 'error' }
-  d1: { status: 'ok'; bytes: number; databases: number; rowsRead: number; rowsWritten: number; databaseLimit: number; rowsReadLimit: number; rowsWrittenLimit: number; storageLimitBytes: number; storageChargeUsd: 0 } | { status: 'error' }
+  d1: { status: 'ok'; bytes: number; databases: number; rowsRead: number; rowsWritten: number; databaseLimit: number; rowsReadLimit: number; rowsWrittenLimit: number; storageLimitBytes: number; storageChargeUsd: 0; freeBytes: number; remainingBytes: number; overBytes: number } | { status: 'error' }
   workers: { status: 'ok'; requests: number; cpuTimeMs: number } | { status: 'error' }
 }
 
@@ -167,7 +167,8 @@ async function readD1(accountId: string, token: string, start: string, end: stri
       let rowsRead = 0
       let rowsWritten = 0
       for (const row of rows) { rowsRead += validSize(row.sum?.rowsRead); rowsWritten += validSize(row.sum?.rowsWritten) }
-      return { status: 'ok', bytes, databases, rowsRead, rowsWritten, databaseLimit: 50_000, rowsReadLimit: 25_000_000_000, rowsWrittenLimit: 50_000_000, storageLimitBytes: 5 * GB, storageChargeUsd: 0 }
+      const storageLimitBytes = 5 * GB
+      return { status: 'ok', bytes, databases, rowsRead, rowsWritten, databaseLimit: 50_000, rowsReadLimit: 25_000_000_000, rowsWrittenLimit: 50_000_000, storageLimitBytes, storageChargeUsd: 0, freeBytes: storageLimitBytes, remainingBytes: Math.max(0, storageLimitBytes - bytes), overBytes: Math.max(0, bytes - storageLimitBytes) }
     }
     if (data.result.length === 0) throw new Error('d1_metrics_incomplete')
   }

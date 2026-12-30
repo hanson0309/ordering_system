@@ -5,12 +5,14 @@ import { useLanguage } from '../lib/i18n'
 const GB = 1_000_000_000
 
 function formatBytes(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—'
   if (bytes < 1_000_000) return `${(bytes / 1_000).toFixed(1)} kB`
   if (bytes < GB) return `${(bytes / 1_000_000).toFixed(2)} MB`
   return `${(bytes / GB).toFixed(4)} GB`
 }
 
 function formatUsd(amount: number) {
+  if (!Number.isFinite(amount) || amount < 0) return '—'
   return `US$${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(amount)}`
 }
 
@@ -39,7 +41,10 @@ export default function CloudflareStoragePanel() {
   }
 
   useEffect(() => { void refresh() }, [])
-  const displayDate = (value: string) => new Intl.DateTimeFormat(language === 'zh' ? 'zh-CN' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuala_Lumpur' }).format(new Date(value))
+  const displayDate = (value: string) => {
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? value || '—' : new Intl.DateTimeFormat(language === 'zh' ? 'zh-CN' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuala_Lumpur' }).format(date)
+  }
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
