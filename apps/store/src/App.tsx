@@ -6,6 +6,7 @@ import StorePage from './pages/StorePage'
 import RegionPage from './pages/RegionPage'
 import MyOrdersPage from './pages/MyOrdersPage'
 import { LanguageProvider } from './lib/i18n'
+import WhatsAppSupport from './components/WhatsAppSupport'
 
 export default function App() {
   return <LanguageProvider><BrowserRouter><Routes>
@@ -16,5 +17,5 @@ export default function App() {
       <Route path="cart" element={<CartPage />} />
       <Route path="order/:orderId" element={<OrderConfirmationPage />} />
     </Route>
-  </Routes></BrowserRouter></LanguageProvider>
+  </Routes><WhatsAppSupport /></BrowserRouter></LanguageProvider>
 }
