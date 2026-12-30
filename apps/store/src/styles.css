@@ -4,3 +4,14 @@ body {
   padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
   background: #f6f7f4;
 }
+
+body:has([role="dialog"][aria-modal="true"]) .whatsapp-support {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@media (max-width: 639px) {
+  body:has(.mobile-cart-bar) .whatsapp-support {
+    bottom: calc(5.75rem + env(safe-area-inset-bottom));
+  }
+}
