@@ -650,6 +650,14 @@ describe('tenant dashboard', () => {
       { date: '2027-01-01', period: 'lunch' },
     ])
     expect(body.orders.find((order) => order.orderNumber === 'NO-MEAL-DATE')?.serviceSlots).toEqual([])
+
+    const serviceDateRange = await SELF.fetch('https://test.local/api/dashboard/orders?dateScope=range&fromDate=2026-12-31&toDate=2027-01-01', { headers: { cookie } })
+    await expect(serviceDateRange.json()).resolves.toMatchObject({ orders: [{ orderNumber: 'MEAL-DATES' }], pagination: { total: 1 } })
+
+    const orderDateRange = await SELF.fetch('https://test.local/api/dashboard/orders?dateBasis=order&dateScope=range&fromDate=2026-12-28&toDate=2026-12-28', { headers: { cookie } })
+    const orderDateBody = await orderDateRange.json<{ orders: { orderNumber: string }[]; pagination: { total: number } }>()
+    expect(orderDateBody.pagination.total).toBe(2)
+    expect(orderDateBody.orders.map((order) => order.orderNumber)).toEqual(['NO-MEAL-DATE', 'MEAL-DATES'])
   })
 
   it('scopes dashboard orders and analytics to the selected region', async () => {

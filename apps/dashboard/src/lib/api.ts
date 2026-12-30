@@ -54,6 +54,7 @@ export interface DashboardSummary {
 }
 
 export type DashboardAnalyticsPeriod = 'today' | 'week' | 'month'
+export type DashboardOrderDateBasis = 'service' | 'order'
 export type DashboardOrderDateScope = 'today' | 'all' | 'range'
 export type DashboardOrderListMealPeriod = 'all' | 'lunch' | 'dinner'
 
@@ -421,6 +422,7 @@ export function getDashboardOrders(params: {
   offset?: number
   branchId?: string | null
   regionId?: string | null
+  dateBasis?: DashboardOrderDateBasis
   dateScope?: DashboardOrderDateScope
   fromDate?: string
   toDate?: string
@@ -431,6 +433,7 @@ export function getDashboardOrders(params: {
   if (params.offset !== undefined) query.set('offset', String(params.offset))
   if (params.branchId) query.set('branchId', params.branchId)
   if (params.regionId) query.set('regionId', params.regionId)
+  if (params.dateBasis) query.set('dateBasis', params.dateBasis)
   if (params.dateScope) query.set('dateScope', params.dateScope)
   if (params.fromDate) query.set('fromDate', params.fromDate)
   if (params.toDate) query.set('toDate', params.toDate)

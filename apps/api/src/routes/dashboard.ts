@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { requireAuth, requirePlatformAdmin, requireRole, requireTenant } from '../auth/middleware'
@@ -583,16 +583,19 @@ function malaysiaDateString(now = new Date()) {
   return new Date(now.getTime() + MALAYSIA_OFFSET_MS).toISOString().slice(0, 10)
 }
 
-type DashboardOrderDateFilter = { mode: 'all' } | { mode: 'range'; fromDate: string; toDate: string }
+type DashboardOrderDateBasis = 'service' | 'order'
+type DashboardOrderDateFilter = { basis: DashboardOrderDateBasis; mode: 'all' } | { basis: DashboardOrderDateBasis; mode: 'range'; fromDate: string; toDate: string }
 
 function parseDashboardOrderDateFilter(c: DashboardContext): DashboardOrderDateFilter | null {
+  const basis = c.req.query('dateBasis') ?? 'service'
+  if (basis !== 'service' && basis !== 'order') return null
   const scope = c.req.query('dateScope') ?? 'today'
-  if (scope === 'all') return { mode: 'all' }
+  if (scope === 'all') return { basis, mode: 'all' }
   if (scope !== 'today' && scope !== 'range') return null
   const fromDate = scope === 'today' ? malaysiaDateString() : c.req.query('fromDate')
   const toDate = scope === 'today' ? fromDate : c.req.query('toDate')
   if (!validDashboardDate(fromDate) || !validDashboardDate(toDate) || fromDate > toDate) return null
-  return { mode: 'range', fromDate, toDate }
+  return { basis, mode: 'range', fromDate, toDate }
 }
 
 async function resolveBranch(c: DashboardContext): Promise<{ id: string; tenantId: string; name: string; slug: string | null; address: string | null; isDefault: boolean } | null | false> {
@@ -742,11 +745,32 @@ dashboardRoutes.get('/orders', async (c) => {
   const regionPredicate = region
     ? inArray(orders.branchId, db.select({ id: branches.id }).from(branches).where(and(eq(branches.tenantId, tenantId), eq(branches.regionId, region.id))))
     : undefined
-  const datePredicate = dateFilter.mode === 'all' ? undefined : and(
+  const orderDatePredicate = dateFilter.mode === 'all' ? undefined : and(
     gte(orders.createdAt, new Date(`${dateFilter.fromDate}T00:00:00+08:00`)),
     lt(orders.createdAt, new Date(new Date(`${dateFilter.toDate}T00:00:00+08:00`).getTime() + 24 * 60 * 60 * 1000)),
   )
+  const serviceDatePredicate = dateFilter.mode === 'all' ? undefined : or(
+    sql`exists (
+      select 1 from order_items service_filter_items
+      where service_filter_items.tenant_id = ${tenantId}
+        and service_filter_items.order_id = ${orders.id}
+        and coalesce(service_filter_items.preparation_date_snapshot, service_filter_items.service_date_snapshot) >= ${dateFilter.fromDate}
+        and coalesce(service_filter_items.preparation_date_snapshot, service_filter_items.service_date_snapshot) <= ${dateFilter.toDate}
+    )`,
+    sql`not exists (
+      select 1 from order_items legacy_filter_items
+      where legacy_filter_items.tenant_id = ${tenantId}
+        and legacy_filter_items.order_id = ${orders.id}
+        and coalesce(legacy_filter_items.preparation_date_snapshot, legacy_filter_items.service_date_snapshot) is not null
+    ) and (${orderDatePredicate})`,
+  )
+  const datePredicate = dateFilter.basis === 'service' ? serviceDatePredicate : orderDatePredicate
   const predicate = scoped(orders, tenantId, and(optionalOrderBranchPredicate(orders, branchId), regionPredicate, status ? eq(orders.status, status) : undefined, datePredicate))
+  const serviceDateSort = sql<string | null>`(
+    select min(coalesce(sort_items.preparation_date_snapshot, sort_items.service_date_snapshot))
+    from order_items sort_items
+    where sort_items.tenant_id = ${tenantId} and sort_items.order_id = ${orders.id}
+  )`
 
   const rows = await db
     .select({
@@ -767,6 +791,7 @@ dashboardRoutes.get('/orders', async (c) => {
       notificationError: notificationJobs.errorCategory,
       regionName: regions.name,
       branchName: branches.name,
+      serviceDateSort,
     })
     .from(orders)
     .innerJoin(
@@ -786,14 +811,14 @@ dashboardRoutes.get('/orders', async (c) => {
       and(eq(regions.id, branches.regionId), eq(regions.tenantId, tenantId)),
     )
     .where(predicate)
-    .orderBy(desc(orders.createdAt), desc(orders.id))
+    .orderBy(dateFilter.basis === 'service' ? desc(serviceDateSort) : desc(orders.createdAt), desc(orders.createdAt), desc(orders.id))
     .limit(limit)
     .offset(offset)
 
   const itemDates = rows.length ? await db.select({
     orderId: orderItems.orderId,
-    date: orderItems.serviceDateSnapshot,
-    period: orderItems.servicePeriodSnapshot,
+    date: sql<string | null>`coalesce(${orderItems.preparationDateSnapshot}, ${orderItems.serviceDateSnapshot})`,
+    period: sql<'lunch' | 'dinner' | null>`coalesce(${orderItems.preparationPeriodSnapshot}, ${orderItems.servicePeriodSnapshot})`,
   }).from(orderItems).where(and(eq(orderItems.tenantId, tenantId), inArray(orderItems.orderId, rows.map((row) => row.id)))) : []
   const slotsByOrder = new Map<string, Map<string, { date: string; period: 'lunch' | 'dinner' | null }>>()
   for (const item of itemDates) {
@@ -808,7 +833,7 @@ dashboardRoutes.get('/orders', async (c) => {
     .where(predicate)
 
   return c.json({
-    orders: rows.map((row) => ({
+    orders: rows.map(({ serviceDateSort: _serviceDateSort, ...row }) => ({
       ...row,
       hasPaymentReceipt: Boolean(row.hasPaymentReceipt),
       serviceSlots: [...(slotsByOrder.get(row.id)?.values() ?? [])].sort((a, b) =>

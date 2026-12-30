@@ -71,6 +71,7 @@ import type {
   DashboardAddonGroup,
   DashboardAddonOption,
   DashboardOrderDateScope,
+  DashboardOrderDateBasis,
   DashboardOrderListMealPeriod,
 } from '../lib/api'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
@@ -90,6 +91,7 @@ import type { ProductKitchenCategory, AddonKitchenCategory } from '../../../../s
 
 type Tab = 'overview' | 'orders' | 'catalog' | 'stores' | 'settings' | 'users' | 'storage'
 type OrderDateFilter = {
+  dateBasis: DashboardOrderDateBasis
   dateScope: DashboardOrderDateScope
   fromDate: string
   toDate: string
@@ -101,6 +103,7 @@ function orderQuery(regionId: string | null, filter: OrderDateFilter, page: numb
     limit: ORDER_PAGE_SIZE,
     offset: page * ORDER_PAGE_SIZE,
     regionId,
+    dateBasis: filter.dateBasis,
     dateScope: filter.dateScope,
     fromDate: filter.dateScope === 'range' ? filter.fromDate : undefined,
     toDate: filter.dateScope === 'range' ? filter.toDate : undefined,
@@ -155,7 +158,7 @@ export default function DashboardPage() {
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null)
   const [orderDateFilter, setOrderDateFilter] = useState<OrderDateFilter>(() => {
     const today = malaysiaToday()
-    return { dateScope: 'today', fromDate: today, toDate: today }
+    return { dateBasis: 'service', dateScope: 'today', fromDate: today, toDate: today }
   })
 
   const activeOrganization = useMemo(
@@ -448,27 +451,39 @@ function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, s
   onPageChange: (page: number) => Promise<void>
 }) {
   const { t } = useLanguage()
+  const [draftBasis, setDraftBasis] = useState(dateFilter.dateBasis)
   const [draftScope, setDraftScope] = useState(dateFilter.dateScope)
   const [draftFromDate, setDraftFromDate] = useState(dateFilter.fromDate)
   const [draftToDate, setDraftToDate] = useState(dateFilter.toDate)
   const [downloadPeriod, setDownloadPeriod] = useState<DashboardOrderListMealPeriod>('all')
   useEffect(() => {
+    setDraftBasis(dateFilter.dateBasis)
     setDraftScope(dateFilter.dateScope)
     setDraftFromDate(dateFilter.fromDate)
     setDraftToDate(dateFilter.toDate)
-  }, [dateFilter.dateScope, dateFilter.fromDate, dateFilter.toDate])
+  }, [dateFilter.dateBasis, dateFilter.dateScope, dateFilter.fromDate, dateFilter.toDate])
   const rangeIsValid = draftFromDate.length > 0 && draftToDate.length > 0 && draftFromDate <= draftToDate
   const changeScope = (scope: DashboardOrderDateScope) => {
     setDraftScope(scope)
     if (scope === 'range') return
     const today = malaysiaToday()
-    void onDateFilterChange({ dateScope: scope, fromDate: today, toDate: today })
+    void onDateFilterChange({ dateBasis: draftBasis, dateScope: scope, fromDate: today, toDate: today })
+  }
+  const changeBasis = (basis: DashboardOrderDateBasis) => {
+    setDraftBasis(basis)
+    void onDateFilterChange({ dateBasis: basis, dateScope: draftScope, fromDate: draftFromDate, toDate: draftToDate })
   }
   return <section className="rounded-xl border border-slate-200 bg-white">
     <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 px-4 py-4">
       <div><h2 className="font-semibold">{t('Order list')}</h2><p className="mt-1 text-sm text-slate-500">{t('Only orders from the selected region are shown.')}</p></div>
       <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs font-medium text-slate-600">{t('Order date (Malaysia time)')}
+        <label className="text-xs font-medium text-slate-600">{t('Date basis')}
+          <select value={draftBasis} onChange={(event) => changeBasis(event.target.value as DashboardOrderDateBasis)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900">
+            <option value="service">{t('Meal date')}</option>
+            <option value="order">{t('Order date (Malaysia time)')}</option>
+          </select>
+        </label>
+        <label className="text-xs font-medium text-slate-600">{draftBasis === 'service' ? t('Meal date') : t('Order date (Malaysia time)')}
           <select value={draftScope} onChange={(event) => changeScope(event.target.value as DashboardOrderDateScope)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900">
             <option value="today">{t('Today')}</option>
             <option value="all">{t('All dates')}</option>
@@ -478,7 +493,7 @@ function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, s
         {draftScope === 'range' && <>
           <label className="text-xs font-medium text-slate-600">{t('Start date')}<input type="date" value={draftFromDate} onChange={(event) => setDraftFromDate(event.target.value)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900" /></label>
           <label className="text-xs font-medium text-slate-600">{t('End date')}<input type="date" value={draftToDate} onChange={(event) => setDraftToDate(event.target.value)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900" /></label>
-          <button type="button" disabled={!rangeIsValid} onClick={() => void onDateFilterChange({ dateScope: 'range', fromDate: draftFromDate, toDate: draftToDate })} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{t('Apply filter')}</button>
+          <button type="button" disabled={!rangeIsValid} onClick={() => void onDateFilterChange({ dateBasis: draftBasis, dateScope: 'range', fromDate: draftFromDate, toDate: draftToDate })} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{t('Apply filter')}</button>
         </>}
         <label className="text-xs font-medium text-slate-600">{t('Order meal period')}
           <select value={downloadPeriod} onChange={(event) => setDownloadPeriod(event.target.value as DashboardOrderListMealPeriod)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900">
