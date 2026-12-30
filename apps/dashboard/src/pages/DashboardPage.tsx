@@ -135,6 +135,7 @@ export default function DashboardPage() {
   const [analyticsLoading, setAnalyticsLoading] = useState(false)
   const [orders, setOrders] = useState<DashboardOrder[]>([])
   const [recentOrders, setRecentOrders] = useState<DashboardOrder[]>([])
+  const recentOrdersRef = useRef<DashboardOrder[]>([])
   const [orderTotal, setOrderTotal] = useState(0)
   const [orderPage, setOrderPage] = useState(0)
   const [orderPageLoading, setOrderPageLoading] = useState(false)
@@ -160,6 +161,10 @@ export default function DashboardPage() {
     const today = malaysiaToday()
     return { dateBasis: 'service', dateScope: 'today', fromDate: today, toDate: today }
   })
+
+  useEffect(() => {
+    recentOrdersRef.current = recentOrders
+  }, [recentOrders])
 
   const activeOrganization = useMemo(
     () => organizations.find((organization) => organization.tenantId === activeTenantId) ?? null,
@@ -239,28 +244,50 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!activeOrganization || loading || orderPageLoading) return
     let active = true
-    const refresh = window.setInterval(async () => {
+    let inFlight = false
+
+    if (tab !== 'overview' && tab !== 'orders') return
+
+    const refresh = async () => {
+      if (!active || document.visibilityState === 'hidden' || inFlight) return
+      inFlight = true
       const requestEpoch = orderRequestEpoch.current
       try {
         const [summaryRes, ordersRes, recentRes] = await Promise.all([
-          getDashboardSummary(null, analyticsPeriod, activeRegionId),
-          getDashboardOrders(orderQuery(activeRegionId, orderDateFilter, orderPage)),
+          tab === 'overview' ? getDashboardSummary(null, analyticsPeriod, activeRegionId) : Promise.resolve(null),
+          tab === 'orders' ? getDashboardOrders(orderQuery(activeRegionId, orderDateFilter, orderPage)) : Promise.resolve(null),
           getDashboardOrders({ limit: 8, regionId: activeRegionId, dateScope: 'all' }),
         ])
         if (!active || requestEpoch !== orderRequestEpoch.current) return
-        const previousIds = new Set(recentOrders.map((order) => order.id))
+        const previousIds = new Set(recentOrdersRef.current.map((order) => order.id))
         const newOrders = recentRes.orders.filter((order) => !previousIds.has(order.id) && order.status === 'pending')
         if (newOrders.length > 0) setNewOrderCount((count) => count + newOrders.length)
-        setSummary(summaryRes)
-        setOrders(displayOrders(ordersRes.orders))
+        if (summaryRes) setSummary(summaryRes)
+        if (ordersRes) {
+          setOrders(displayOrders(ordersRes.orders))
+          setOrderTotal(ordersRes.pagination.total)
+        }
         setRecentOrders(displayOrders(recentRes.orders))
-        setOrderTotal(ordersRes.pagination.total)
       } catch {
         // The regular dashboard request will surface an auth or server error.
+      } finally {
+        inFlight = false
       }
-    }, 15000)
-    return () => { active = false; window.clearInterval(refresh) }
-  }, [activeOrganization, activeRegionId, analyticsPeriod, loading, orderPageLoading, orderPage, recentOrders, orderDateFilter])
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+
+    void refresh()
+    const interval = window.setInterval(() => void refresh(), 30000)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [activeOrganization, activeRegionId, analyticsPeriod, loading, orderPageLoading, orderPage, orderDateFilter, tab])
 
   async function handleAnalyticsPeriodChange(period: DashboardAnalyticsPeriod) {
     setAnalyticsPeriod(period)
