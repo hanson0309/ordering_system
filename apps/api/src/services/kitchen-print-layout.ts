@@ -1,6 +1,32 @@
 import type { KitchenCategory, KitchenLine } from '../../../../shared/kitchen'
 import { summarizeKitchenLines } from './kitchen-summary'
 
+const morningBranchOrder = [
+  'k10', '图书馆', 'fpv', 'uvh', 'k17b', 'k17a', 'k17c', 'k17d', 'k14', 'k12', 'kpz上', 'kpz下', 'kc', 'kosass',
+]
+
+const afternoonBranchOrder = [
+  'k10', 'kmr', 'k17d', 'k17c', 'k17a', 'k17b', 'k14', 'k12', 'k13', 'kpz上', 'kpz下', 'kc', 'kosass',
+]
+
+function normalizeBranchName(value: string): string {
+  return value.normalize('NFKC').trim().replace(/\s+/g, '').toLocaleLowerCase()
+}
+
+function branchOrderKey(value: string): string {
+  const normalized = normalizeBranchName(value)
+  if (['图书馆', '圖書館', '書館', '書馆', '书馆'].includes(normalized)) return '图书馆'
+  if (normalized === 'kk17b') return 'k17b'
+  if (normalized === 'kossas') return 'kosass'
+  return normalized
+}
+
+function branchRank(branchName: string | null, period: KitchenLine['period']): number {
+  const order = period === 'lunch' ? morningBranchOrder : period === 'dinner' ? afternoonBranchOrder : []
+  const rank = order.indexOf(branchOrderKey(branchName ?? ''))
+  return rank === -1 ? order.length : rank
+}
+
 export interface KitchenPrintEntry {
   name: string
   category: KitchenCategory | null
@@ -23,7 +49,7 @@ export interface KitchenPrintGroup {
 }
 
 /** Build the print sheet from the same immutable snapshots as the dashboard. */
-export function prepareKitchenPrintPeriod(lines: KitchenLine[]) {
+export function prepareKitchenPrintPeriod(lines: KitchenLine[], period: KitchenLine['period'] = lines[0]?.period ?? null) {
   const panels = [new Map<string, KitchenPrintEntry>(), new Map<string, KitchenPrintEntry>(), new Map<string, KitchenPrintEntry>()]
   const groups = new Map<string, KitchenPrintGroup>()
   const orderMaps = new Map<string, Map<string, KitchenPrintOrder>>()
@@ -66,6 +92,11 @@ export function prepareKitchenPrintPeriod(lines: KitchenLine[]) {
     issueCount: lines.filter((line) => line.issues.length > 0).length,
     rows,
     panels: panels.map((panel) => [...panel.values()].sort((a, b) => a.name.localeCompare(b.name) || (a.unitPriceSen ?? -1) - (b.unitPriceSen ?? -1))),
-    groups: [...groups.values()].sort((a, b) => (a.regionName ?? '').localeCompare(b.regionName ?? '') || (a.branchName ?? '').localeCompare(b.branchName ?? '')),
+    groups: [...groups.values()].sort((a, b) => {
+      const regionOrder = (a.regionName ?? '').localeCompare(b.regionName ?? '')
+      if (regionOrder !== 0) return regionOrder
+      return branchRank(a.branchName, period) - branchRank(b.branchName, period)
+        || (a.branchName ?? '').localeCompare(b.branchName ?? '')
+    }),
   }
 }

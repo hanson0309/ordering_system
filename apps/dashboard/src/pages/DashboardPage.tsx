@@ -40,7 +40,6 @@ import {
   switchOrganization,
   updateDashboardProduct,
   updateDashboardSettings,
-  retryNotification,
   formatSen,
   uploadDashboardPaymentQr,
   deleteDashboardPaymentQr,
@@ -108,10 +107,6 @@ function orderQuery(regionId: string | null, filter: OrderDateFilter, page: numb
     fromDate: filter.dateScope === 'range' ? filter.fromDate : undefined,
     toDate: filter.dateScope === 'range' ? filter.toDate : undefined,
   }
-}
-
-function displayOrders(orders: DashboardOrder[]) {
-  return orders.map((order) => order.notificationError ? { ...order, notificationStatus: order.notificationError } : order)
 }
 
 function malaysiaToday() {
@@ -210,8 +205,8 @@ export default function DashboardPage() {
       ])
       if (requestEpoch !== orderRequestEpoch.current) return
       setSummary(summaryRes)
-      setOrders(displayOrders(ordersRes.orders))
-      setRecentOrders(displayOrders(recentRes.orders))
+      setOrders(ordersRes.orders)
+      setRecentOrders(recentRes.orders)
       setOrderTotal(ordersRes.pagination.total)
       setOrderPage(page)
       setProducts(productsRes.products)
@@ -278,7 +273,7 @@ export default function DashboardPage() {
     try {
       const result = await getDashboardOrders(orderQuery(activeRegionId, orderDateFilter, nextPage))
       if (requestEpoch !== orderRequestEpoch.current) return
-      setOrders(displayOrders(result.orders))
+      setOrders(result.orders)
       setOrderTotal(result.pagination.total)
       setOrderPage(nextPage)
     } catch {
@@ -291,16 +286,6 @@ export default function DashboardPage() {
   async function handleLogout() {
     await logout().catch(() => undefined)
     navigate('/dashboard/login', { replace: true })
-  }
-
-  async function handleRetryNotification(orderId: string) {
-    try {
-      await retryNotification(orderId)
-      setOrders((current) => current.map((order) => (order.id === orderId ? { ...order, notificationStatus: 'pending' } : order)))
-      setMessage(t('Notification queued again.'))
-    } catch {
-      setError(t('Notification retry failed.'))
-    }
   }
 
   async function handleDeleteOrder(order: DashboardOrder) {
@@ -386,8 +371,8 @@ export default function DashboardPage() {
         <main className="min-w-0 flex-1">
           {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
           {message && <p role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</p>}
-          {tab === 'overview' && <Overview summary={summary} period={analyticsPeriod} analyticsLoading={analyticsLoading} onPeriodChange={handleAnalyticsPeriodChange} orders={recentOrders} canDelete={canManageCatalog} deletingOrderId={deletingOrderId} onDeleteOrder={handleDeleteOrder} onRetryNotification={handleRetryNotification} />}
-          {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} regionId={activeRegionId} canManage={canManageCatalog} deletingOrderId={deletingOrderId} onDeleteOrder={handleDeleteOrder} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} onRetryNotification={handleRetryNotification} dateFilter={orderDateFilter} onDateFilterChange={handleOrderDateFilterChange} page={orderPage} total={orderTotal} pageLoading={orderPageLoading} onPageChange={handleOrderPageChange} /></div>}
+          {tab === 'overview' && <Overview summary={summary} period={analyticsPeriod} analyticsLoading={analyticsLoading} onPeriodChange={handleAnalyticsPeriodChange} orders={recentOrders} canDelete={canManageCatalog} deletingOrderId={deletingOrderId} onDeleteOrder={handleDeleteOrder} />}
+          {tab === 'orders' && <div className="space-y-6"><KitchenSummaryPanel key={`${activeTenantId}:${activeRegionId}`} regions={regions} branches={allBranches} initialRegionId={activeRegionId} canSend={canManageCatalog} canDownload={activeOrganization.role !== 'viewer'} /><Orders orders={orders} regionId={activeRegionId} canManage={canManageCatalog} deletingOrderId={deletingOrderId} onDeleteOrder={handleDeleteOrder} sendingOrderList={sendingOrderList} onSendOrderListNow={handleSendOrderListNow} dateFilter={orderDateFilter} onDateFilterChange={handleOrderDateFilterChange} page={orderPage} total={orderTotal} pageLoading={orderPageLoading} onPageChange={handleOrderPageChange} /></div>}
           {tab === 'catalog' && <Catalog key={activeRegionId} regionName={regions.find((region) => region.id === activeRegionId)?.name ?? ''} products={products} categories={categories} pricingRules={pricingRules} regionId={activeRegionId} canManage={canManageCatalog && Boolean(activeRegionId)} onCreated={loadDashboard} />}
           {tab === 'stores' && <Stores tenantSlug={activeOrganization.slug} regions={regions} activeRegionId={activeRegionId} allBranches={allBranches} pricingRules={pricingRules} canManage={canManageCatalog} onBranchesChanged={loadDashboard} />}
           {tab === 'settings' && <div className="space-y-6"><Settings settings={settings} canManage={canManageCatalog} onSaved={loadDashboard} />{isPlatformAdmin && <WhatsAppSettings />}</div>}
@@ -399,14 +384,14 @@ export default function DashboardPage() {
   )
 }
 
-function Overview({ summary, period, analyticsLoading, onPeriodChange, orders, canDelete, deletingOrderId, onDeleteOrder, onRetryNotification }: { summary: DashboardSummary | null; period: DashboardAnalyticsPeriod; analyticsLoading: boolean; onPeriodChange: (period: DashboardAnalyticsPeriod) => Promise<void>; orders: DashboardOrder[]; canDelete: boolean; deletingOrderId: string | null; onDeleteOrder: (order: DashboardOrder) => Promise<void>; onRetryNotification: (orderId: string) => Promise<void> }) {
+function Overview({ summary, period, analyticsLoading, onPeriodChange, orders, canDelete, deletingOrderId, onDeleteOrder }: { summary: DashboardSummary | null; period: DashboardAnalyticsPeriod; analyticsLoading: boolean; onPeriodChange: (period: DashboardAnalyticsPeriod) => Promise<void>; orders: DashboardOrder[]; canDelete: boolean; deletingOrderId: string | null; onDeleteOrder: (order: DashboardOrder) => Promise<void> }) {
   const { t } = useLanguage()
   const periods: [DashboardAnalyticsPeriod, string][] = [['today', t('Today')], ['week', t('This week')], ['month', t('This month')]]
   const maxTrendValue = Math.max(...(summary?.trend.map((point) => point.totalSen) ?? [0]), 1)
-  return <div className="space-y-6"><section className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t('Data analysis')}</h2><p className="mt-1 text-sm text-slate-500">{t('Track orders, revenue, and product performance.')}</p></div><div className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">{periods.map(([key, label]) => <button key={key} type="button" onClick={() => void onPeriodChange(key)} disabled={analyticsLoading} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ${period === key ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}>{label}</button>)}</div></div></section><div className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Orders')}</p><p className="mt-2 text-2xl font-semibold">{summary?.orderCount ?? 0}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Sales')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.totalSen ?? 0)}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Average order value')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.averageOrderValueSen ?? 0)}</p></div></div><div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]"><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Order and sales trend')}</h2></div>{summary?.trend.length ? <div className="space-y-3 p-4">{summary.trend.map((point) => <div key={point.label} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3 text-sm"><span className="text-slate-500">{point.label}</span><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-amber-500" style={{ width: `${Math.max((point.totalSen / maxTrendValue) * 100, 3)}%` }} /></div><span className="text-right font-medium">{formatSen(point.totalSen)}</span></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Top products')}</h2></div>{summary?.topProducts.length ? <div className="divide-y divide-slate-100">{summary.topProducts.map((product, index) => <div key={product.name} className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-3"><span className="text-sm font-semibold text-slate-400">{index + 1}</span><span className="truncate font-medium">{product.name}</span></div><div className="shrink-0 text-right"><p className="text-sm font-medium">{product.quantity} {t('sold')}</p><p className="text-xs text-slate-400">{formatSen(product.totalSen)}</p></div></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section></div><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Recent orders')}</h2></div><OrdersTable orders={orders.slice(0, 8)} canDelete={canDelete} deletingOrderId={deletingOrderId} onDeleteOrder={onDeleteOrder} onRetryNotification={onRetryNotification} /></section></div>
+  return <div className="space-y-6"><section className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t('Data analysis')}</h2><p className="mt-1 text-sm text-slate-500">{t('Track orders, revenue, and product performance.')}</p></div><div className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">{periods.map(([key, label]) => <button key={key} type="button" onClick={() => void onPeriodChange(key)} disabled={analyticsLoading} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ${period === key ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}>{label}</button>)}</div></div></section><div className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Orders')}</p><p className="mt-2 text-2xl font-semibold">{summary?.orderCount ?? 0}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Sales')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.totalSen ?? 0)}</p></div><div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{t('Average order value')}</p><p className="mt-2 text-2xl font-semibold">{formatSen(summary?.averageOrderValueSen ?? 0)}</p></div></div><div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]"><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Order and sales trend')}</h2></div>{summary?.trend.length ? <div className="space-y-3 p-4">{summary.trend.map((point) => <div key={point.label} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3 text-sm"><span className="text-slate-500">{point.label}</span><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-amber-500" style={{ width: `${Math.max((point.totalSen / maxTrendValue) * 100, 3)}%` }} /></div><span className="text-right font-medium">{formatSen(point.totalSen)}</span></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Top products')}</h2></div>{summary?.topProducts.length ? <div className="divide-y divide-slate-100">{summary.topProducts.map((product, index) => <div key={product.name} className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-3"><span className="text-sm font-semibold text-slate-400">{index + 1}</span><span className="truncate font-medium">{product.name}</span></div><div className="shrink-0 text-right"><p className="text-sm font-medium">{product.quantity} {t('sold')}</p><p className="text-xs text-slate-400">{formatSen(product.totalSen)}</p></div></div>)}</div> : <p className="px-4 py-10 text-center text-sm text-slate-500">{t('No data for this period.')}</p>}</section></div><section className="rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-4 py-4"><h2 className="font-semibold">{t('Recent orders')}</h2></div><OrdersTable orders={orders.slice(0, 8)} canDelete={canDelete} deletingOrderId={deletingOrderId} onDeleteOrder={onDeleteOrder} /></section></div>
 }
 
-function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, sendingOrderList, onSendOrderListNow, onRetryNotification, dateFilter, onDateFilterChange, page, total, pageLoading, onPageChange }: {
+function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, sendingOrderList, onSendOrderListNow, dateFilter, onDateFilterChange, page, total, pageLoading, onPageChange }: {
   orders: DashboardOrder[]
   regionId: string | null
   canManage: boolean
@@ -414,7 +399,6 @@ function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, s
   onDeleteOrder: (order: DashboardOrder) => Promise<void>
   sendingOrderList: boolean
   onSendOrderListNow: () => Promise<void>
-  onRetryNotification: (orderId: string) => Promise<void>
   dateFilter: OrderDateFilter
   onDateFilterChange: (filter: OrderDateFilter) => Promise<void>
   page: number
@@ -478,7 +462,7 @@ function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, s
         {canManage && <button type="button" onClick={() => void onSendOrderListNow()} disabled={sendingOrderList} className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{sendingOrderList ? t('Sending order list...') : t('Summarize and send now')}</button>}
       </div>
     </div>
-    <OrdersTable orders={orders} canDelete={canManage} deletingOrderId={deletingOrderId} onDeleteOrder={onDeleteOrder} onRetryNotification={onRetryNotification} />
+    <OrdersTable orders={orders} canDelete={canManage} deletingOrderId={deletingOrderId} onDeleteOrder={onDeleteOrder} />
     {total > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-sm">
       <span className="text-slate-600">{t('Showing {from}–{to} of {total} orders', { from: page * ORDER_PAGE_SIZE + 1, to: page * ORDER_PAGE_SIZE + orders.length, total })}</span>
       <div className="flex gap-2">
@@ -489,7 +473,7 @@ function Orders({ orders, regionId, canManage, deletingOrderId, onDeleteOrder, s
   </section>
 }
 
-function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetryNotification }: { orders: DashboardOrder[]; canDelete: boolean; deletingOrderId: string | null; onDeleteOrder: (order: DashboardOrder) => Promise<void>; onRetryNotification: (orderId: string) => Promise<void> }) {
+function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder }: { orders: DashboardOrder[]; canDelete: boolean; deletingOrderId: string | null; onDeleteOrder: (order: DashboardOrder) => Promise<void> }) {
   const { t, language } = useLanguage()
   const [hoveredReceipt, setHoveredReceipt] = useState<{ orderId: string; orderNumber: string; url: string; contentType: string | null } | null>(null)
   const receiptHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -513,7 +497,6 @@ function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetr
   }
 
   if (orders.length === 0) return <p className="px-4 py-12 text-center text-sm text-slate-500">{t('No orders yet.')}</p>
-  const notificationLabel = (status: string | null, error: string | null = null) => error === 'whatsapp_not_configured' ? (language === 'en' ? 'WhatsApp not configured' : 'WhatsApp 未配置') : error === 'whatsapp_rejected' ? (language === 'en' ? 'WhatsApp rejected' : 'WhatsApp 拒绝发送') : error === 'whatsapp_unreachable' ? (language === 'en' ? 'WhatsApp unavailable' : 'WhatsApp 暂时无法连接') : status === 'sent' ? (language === 'en' ? 'Accepted by WhatsApp' : 'WhatsApp 已接收') : status === 'failed' ? t('Failed') : status === 'retry_scheduled' ? t('Retry scheduled') : t('Pending')
   return <>
   <div className="overflow-x-auto"><table className="w-full min-w-[1100px] text-left text-sm">
     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>
@@ -524,7 +507,6 @@ function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetr
       <th className="px-4 py-3 font-medium">{t('Customer')}</th>
       <th className="px-4 py-3 font-medium">{t('Amount')}</th>
       <th className="px-4 py-3 font-medium">{t('Meal date')}</th>
-      <th className="px-4 py-3 font-medium">{t('Notification')}</th>
       <th className="px-4 py-3 font-medium">{t('Payment')}</th>
       <th className="px-4 py-3 font-medium">{t('File')}</th>
       {canDelete && <th className="px-4 py-3 font-medium">{t('Delete')}</th>}
@@ -537,7 +519,6 @@ function OrdersTable({ orders, canDelete, deletingOrderId, onDeleteOrder, onRetr
       <td className="px-4 py-3"><div>{order.customerName}</div><div className="text-xs text-slate-400">{order.customerPhone}</div></td>
       <td className="px-4 py-3">{formatSen(order.totalSen)}</td>
       <td className="px-4 py-3 text-xs text-slate-500">{order.serviceSlots.length ? <div className="space-y-1">{order.serviceSlots.map(({ date, period }) => <div key={`${date}-${period ?? ''}`} className="whitespace-nowrap">{date.replaceAll('-', '/')} {period ? `· ${t(period === 'lunch' ? 'Lunch' : 'Dinner')}` : null}</div>)}</div> : t('Not specified')}</td>
-      <td className="px-4 py-3"><div className="flex items-center gap-2"><span className={`rounded-full px-2 py-1 text-xs font-medium ${order.notificationStatus === 'sent' ? 'bg-emerald-50 text-emerald-700' : order.notificationStatus === 'failed' ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'}`}>{notificationLabel(order.notificationStatus, order.notificationError)}</span>{order.notificationStatus === 'failed' && <button type="button" onClick={() => void onRetryNotification(order.id)} className="text-xs font-medium text-amber-700 hover:text-amber-900">{t('Retry')}</button>}</div></td>
       <td className="px-4 py-3">{order.hasPaymentReceipt ? <div className="flex flex-wrap items-center gap-2"><a href={getDashboardPaymentReceipt(order.id)} target="_blank" rel="noreferrer" onMouseEnter={() => showReceiptPreview(order)} onMouseLeave={scheduleReceiptPreviewHide} className="text-sm font-medium text-emerald-700 hover:text-emerald-900">{t('Preview receipt')}</a><a href={getDashboardPaymentReceiptDownload(order.id)} className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download receipt')}</a></div> : order.paymentReceiptCleanupStatus === 'deleted' ? <span className="text-xs text-slate-400">{language === 'zh' ? '保留期后已删除' : 'Deleted after retention'}</span> : <span className="text-xs text-slate-400">{t('No receipt')}</span>}</td>
       <td className="px-4 py-3"><a href={`/api/dashboard/orders/${order.id}/pdf`} target="_blank" rel="noreferrer" className="text-sm font-medium text-amber-700 hover:text-amber-900">{t('Download PDF')}</a></td>
       {canDelete && <td className="px-4 py-3"><button type="button" disabled={deletingOrderId !== null} onClick={() => void onDeleteOrder(order)} className="text-sm font-medium text-red-700 hover:text-red-900 disabled:opacity-50">{deletingOrderId === order.id ? t('Deleting...') : t('Delete')}</button></td>}

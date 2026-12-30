@@ -55,7 +55,7 @@ export async function renderKitchenPdf(
   if (report.lines.some((item) => !item.period)) periods.push(null)
 
   for (const period of periods) {
-    const view = prepareKitchenPrintPeriod(report.lines.filter((item) => item.period === period))
+    const view = prepareKitchenPrintPeriod(report.lines.filter((item) => item.period === period), period)
     const startPage = document.getPageCount() + (firstPage ? 0 : 1)
     const newSheet = (continued = false) => {
       if (!firstPage) page = document.addPage([width, height])
