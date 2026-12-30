@@ -60,8 +60,11 @@ export type DashboardOrderListMealPeriod = 'all' | 'lunch' | 'dinner'
 
 export interface CloudflareStorageUsage {
   checkedAt: string
-  r2: { status: 'ok'; bytes: number; objects: number; buckets: number; measuredAt: string; freeGbMonth: number; rateUsdPerGbMonth: number; monthlyStorageEstimateUsd: number } | { status: 'error' }
-  d1: { status: 'ok'; bytes: number; databases: number; freeBytes: number; remainingBytes: number; overBytes: number; storageChargeUsd: 0 } | { status: 'error' }
+  period: { start: string; end: string; source: 'billing' | 'calendar' }
+  plans: { workers: string; r2: string; billingRead: boolean }
+  r2: { status: 'ok'; bytes: number; objects: number; buckets: number; measuredAt: string; classA: number; classB: number; freeGbMonth: number; freeClassA: number; freeClassB: number; rateUsdPerGbMonth: number; monthlyStorageEstimateUsd: number } | { status: 'error' }
+  d1: { status: 'ok'; bytes: number; databases: number; rowsRead: number; rowsWritten: number; databaseLimit: number; rowsReadLimit: number; rowsWrittenLimit: number; storageLimitBytes: number; storageChargeUsd: 0 } | { status: 'error' }
+  workers: { status: 'ok'; requests: number; cpuTimeMs: number; requestLimit: number; cpuTimeLimitMs: number } | { status: 'error' }
 }
 
 export function getCloudflareStorageUsage() {

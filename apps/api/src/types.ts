@@ -6,6 +6,7 @@ export interface Env {
   WHATSAPP_SETTINGS_ENCRYPTION_KEY?: string
   CLOUDFLARE_ACCOUNT_ID?: string
   CLOUDFLARE_USAGE_API_TOKEN?: string
+  CLOUDFLARE_BILLING_API_TOKEN?: string
 }
 
 export interface AuthContext {

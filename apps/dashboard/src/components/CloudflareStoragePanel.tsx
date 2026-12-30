@@ -18,27 +18,6 @@ function Meter({ used, limit }: { used: number; limit: number }) {
   return <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={Math.min(used, limit)} aria-valuemin={0} aria-valuemax={limit}><div className={`h-full ${used > limit ? 'bg-red-500' : 'bg-amber-500'}`} style={{ width: `${Math.min((used / limit) * 100, 100)}%` }} /></div>
 }
 
-const referenceLimits = [
-  { service: 'R2', title: 'Class A operations', limit: '1 million / month' },
-  { service: 'R2', title: 'Class B operations', limit: '10 million / month' },
-  { service: 'R2', title: 'Buckets', limit: '1,000 / account' },
-  { service: 'D1', title: 'Rows read', limit: '5 million / day' },
-  { service: 'D1', title: 'Rows written', limit: '100,000 rows / day' },
-  { service: 'D1', title: 'Databases', limit: '10 databases' },
-  { service: 'D1', title: 'Maximum database size', limit: '500 MB / database' },
-  { service: 'D1', title: 'Total storage', limit: '5 GB / account' },
-  { service: 'D1', title: 'Queries per Worker invocation', limit: '1,000 / invocation' },
-  { service: 'D1', title: 'Time Travel', limit: '7 days' },
-  { service: 'Workers', title: 'Requests', limit: '100,000 requests / day' },
-  { service: 'Workers', title: 'CPU time', limit: '10 ms / invocation' },
-  { service: 'Workers', title: 'Subrequests', limit: '50 / request' },
-  { service: 'Workers', title: 'Workers', limit: '100 / account' },
-  { service: 'Workers', title: 'Cron triggers', limit: '5 / account' },
-  { service: 'Pages', title: 'Builds', limit: '500 / month · 1 concurrent' },
-  { service: 'Pages', title: 'Build timeout', limit: '20 minutes' },
-  { service: 'Pages', title: 'Projects', limit: '100 / account' },
-]
-
 export default function CloudflareStoragePanel() {
   const { t, language } = useLanguage()
   const [usage, setUsage] = useState<CloudflareStorageUsage | null>(null)
@@ -75,7 +54,7 @@ export default function CloudflareStoragePanel() {
           <h3 className="font-semibold">R2 {t('File storage')}</h3>
           {usage.r2.status === 'error' ? <p className="mt-3 text-sm text-red-700">{t('R2 usage is unavailable. Check token permissions and try again.')}</p> : <>
             <p className="mt-4 text-3xl font-semibold">{formatBytes(usage.r2.bytes)}</p>
-            <p className="mt-1 text-sm text-slate-600">{t('Free tier: {amount} GB-month / month', { amount: usage.r2.freeGbMonth })}</p>
+            <p className="mt-1 text-sm text-slate-600">{t('{a} Class A and {b} Class B operations this period', { a: usage.r2.classA.toLocaleString(), b: usage.r2.classB.toLocaleString() })}</p>
             <Meter used={usage.r2.bytes} limit={usage.r2.freeGbMonth * GB} />
             <p className="mt-3 text-sm">{t('Remaining at current size: {amount}', { amount: formatBytes(Math.max(0, usage.r2.freeGbMonth * GB - usage.r2.bytes)) })}</p>
             {usage.r2.bytes > usage.r2.freeGbMonth * GB && <p className="mt-1 text-sm font-medium text-red-700">{t('Above free storage by {amount}', { amount: formatBytes(usage.r2.bytes - usage.r2.freeGbMonth * GB) })}</p>}
@@ -87,11 +66,13 @@ export default function CloudflareStoragePanel() {
           <h3 className="font-semibold">D1 {t('Database storage')}</h3>
           {usage.d1.status === 'error' ? <p className="mt-3 text-sm text-red-700">{t('D1 usage is unavailable. Check token permissions and try again.')}</p> : <>
             <p className="mt-4 text-3xl font-semibold">{formatBytes(usage.d1.bytes)}</p>
-            <p className="mt-1 text-sm text-slate-600">{t('Free tier: {amount} total', { amount: formatBytes(usage.d1.freeBytes) })}</p>
-            <Meter used={usage.d1.bytes} limit={usage.d1.freeBytes} />
-            <p className="mt-3 text-sm">{t('Remaining: {amount}', { amount: formatBytes(usage.d1.remainingBytes) })}</p>
-            {usage.d1.overBytes > 0 && <p className="mt-1 text-sm font-medium text-red-700">{t('Above free storage by {amount}', { amount: formatBytes(usage.d1.overBytes) })}</p>}
-            <div className="mt-4 rounded-lg bg-slate-50 p-3"><p className="text-sm">{t('D1 storage charge on the Free plan')}: <strong>US$0.00</strong></p><p className="mt-1 text-xs text-slate-600">{t('At the Free plan storage limit, D1 blocks new writes until space is freed or the plan is upgraded.')}</p></div>
+            <p className="mt-1 text-sm text-slate-600">{t('Plan: {plan} · {count} / {limit} databases', { plan: usage.plans.workers, count: usage.d1.databases.toLocaleString(), limit: usage.d1.databaseLimit.toLocaleString() })}</p>
+            <Meter used={usage.d1.bytes} limit={usage.d1.storageLimitBytes} />
+            <p className="mt-3 text-sm">{t('{used} / {limit} storage', { used: formatBytes(usage.d1.bytes), limit: formatBytes(usage.d1.storageLimitBytes) })}</p>
+            <p className="mt-2 text-sm">{t('{used} / {limit} rows read this billing period', { used: usage.d1.rowsRead.toLocaleString(), limit: usage.d1.rowsReadLimit.toLocaleString() })}</p>
+            <Meter used={usage.d1.rowsRead} limit={usage.d1.rowsReadLimit} />
+            <p className="mt-3 text-sm">{t('{used} / {limit} rows written this billing period', { used: usage.d1.rowsWritten.toLocaleString(), limit: usage.d1.rowsWrittenLimit.toLocaleString() })}</p>
+            <Meter used={usage.d1.rowsWritten} limit={usage.d1.rowsWrittenLimit} />
             <p className="mt-3 text-xs text-slate-500">{t('{count} databases', { count: usage.d1.databases })}</p>
           </>}
         </section>
@@ -99,19 +80,16 @@ export default function CloudflareStoragePanel() {
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h3 className="font-semibold">{t('Other Cloudflare limits')}</h3>
-            <p className="mt-1 text-sm text-slate-600">{t('Free plan reference limits. Account plan and live usage are not available from this view.')}</p>
+            <h3 className="font-semibold">Workers {t('usage this billing period')}</h3>
+            <p className="mt-1 text-sm text-slate-600">{t('Plan: {plan}', { plan: usage.plans.workers })}</p>
           </div>
-          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">{t('Reference only')}</span>
+          <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">{t('Live Cloudflare data')}</span>
         </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {referenceLimits.map((item) => <article key={`${item.service}-${item.title}`} className="rounded-lg border border-slate-200 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{item.service}</p>
-            <h4 className="mt-1 font-medium">{t(item.title)}</h4>
-            <p className="mt-2 text-sm text-slate-700">{t(item.limit)}</p>
-            <p className="mt-2 text-xs text-slate-500">{t('Live usage unavailable')}</p>
-          </article>)}
-        </div>
+        {usage.workers.status === 'ok' ? <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <div><p className="text-sm">{t('{used} / {limit} requests', { used: usage.workers.requests.toLocaleString(), limit: usage.workers.requestLimit.toLocaleString() })}</p><Meter used={usage.workers.requests} limit={usage.workers.requestLimit} /></div>
+          <div><p className="text-sm">{t('{used} / {limit} CPU time', { used: `${(usage.workers.cpuTimeMs / 1000).toFixed(2)} s`, limit: `${(usage.workers.cpuTimeLimitMs / 1000).toFixed(0)} s` })}</p><Meter used={usage.workers.cpuTimeMs} limit={usage.workers.cpuTimeLimitMs} /></div>
+        </div> : <p className="mt-3 text-sm text-red-700">{t('Workers usage is unavailable. Check token permissions and try again.')}</p>}
+        <p className="mt-4 text-xs text-slate-500">{t('Billing period: {start} – {end}', { start: displayDate(usage.period.start), end: displayDate(usage.period.end) })}</p>
       </section>
       <p className="text-xs text-slate-500">{t('Checked {date}. This is a storage estimate, not a Cloudflare invoice.', { date: displayDate(usage.checkedAt) })}</p>
     </>}
