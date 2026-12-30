@@ -406,7 +406,7 @@ describe('tenant dashboard', () => {
       const save = await SELF.fetch('https://test.local/api/dashboard/whatsapp-settings', {
         method: 'PUT',
         headers: { cookie, 'content-type': 'application/json' },
-        body: JSON.stringify({ accountUserId: user, accessToken: 'sensitive-bot-token', phoneNumberId: '123456789012345', recipientNumber: '60100123456', templateName: 'order_report_document', languageCode: 'en_US' }),
+        body: JSON.stringify({ accountUserId: user, accessToken: 'sensitive-bot-token', phoneNumberId: '123456789012345', recipientNumber: '60100123456', templateName: 'order_report_document', languageCode: 'en(US)' }),
       })
       expect(save.status).toBe(200)
       expect(await save.json()).toEqual({ configured: true, phoneNumberId: '123456789012345', recipientNumber: '60100123456', templateName: 'order_report_document', languageCode: 'en_US' })

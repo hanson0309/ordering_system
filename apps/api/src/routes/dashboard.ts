@@ -1532,7 +1532,7 @@ const whatsappSettingsSchema = z.object({
   phoneNumberId: z.string().regex(/^\d{5,30}$/),
   recipientNumber: z.string().regex(/^\d{8,15}$/),
   templateName: z.string().regex(/^[a-z0-9_]{1,512}$/),
-  languageCode: z.string().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/),
+  languageCode: z.string().transform((value) => value.replace(/^([a-z]{2,3})\(([A-Z]{2})\)$/, '$1_$2')).pipe(z.string().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/)),
 })
 
 dashboardRoutes.put('/whatsapp-settings', requirePlatformAdmin, async (c) => {

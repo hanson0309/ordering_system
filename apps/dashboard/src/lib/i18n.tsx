@@ -90,6 +90,7 @@ const translations: Record<Language, Record<string, string>> = {
     'Country code and number, digits only; for example 60123456789': '国家代码加手机号，仅数字，例如 60123456789',
     'Approved document template name': '已批准的文件模板名称',
     'Template language code': '模板语言代码',
+    'For English (US), use en_US.': 'English (US) 请填写 en_US。',
     'The approved template must have a document header and no variables. Test sends a sample PDF using the same template.': '模板需有文件抬头，且不包含其他变量。测试会用同一模板发送示例 PDF。',
 
     'WhatsApp accepted the order list ({count} orders).': 'WhatsApp 已接收订单汇总（{count} 单）。',
