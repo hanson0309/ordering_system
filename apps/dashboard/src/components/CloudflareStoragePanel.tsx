@@ -18,6 +18,27 @@ function Meter({ used, limit }: { used: number; limit: number }) {
   return <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={Math.min(used, limit)} aria-valuemin={0} aria-valuemax={limit}><div className={`h-full ${used > limit ? 'bg-red-500' : 'bg-amber-500'}`} style={{ width: `${Math.min((used / limit) * 100, 100)}%` }} /></div>
 }
 
+const referenceLimits = [
+  { service: 'R2', title: 'Class A operations', limit: '1 million / month' },
+  { service: 'R2', title: 'Class B operations', limit: '10 million / month' },
+  { service: 'R2', title: 'Buckets', limit: '1,000 / account' },
+  { service: 'D1', title: 'Rows read', limit: '5 million / day' },
+  { service: 'D1', title: 'Rows written', limit: '100,000 rows / day' },
+  { service: 'D1', title: 'Databases', limit: '10 databases' },
+  { service: 'D1', title: 'Maximum database size', limit: '500 MB / database' },
+  { service: 'D1', title: 'Total storage', limit: '5 GB / account' },
+  { service: 'D1', title: 'Queries per Worker invocation', limit: '1,000 / invocation' },
+  { service: 'D1', title: 'Time Travel', limit: '7 days' },
+  { service: 'Workers', title: 'Requests', limit: '100,000 requests / day' },
+  { service: 'Workers', title: 'CPU time', limit: '10 ms / invocation' },
+  { service: 'Workers', title: 'Subrequests', limit: '50 / request' },
+  { service: 'Workers', title: 'Workers', limit: '100 / account' },
+  { service: 'Workers', title: 'Cron triggers', limit: '5 / account' },
+  { service: 'Pages', title: 'Builds', limit: '500 / month · 1 concurrent' },
+  { service: 'Pages', title: 'Build timeout', limit: '20 minutes' },
+  { service: 'Pages', title: 'Projects', limit: '100 / account' },
+]
+
 export default function CloudflareStoragePanel() {
   const { t, language } = useLanguage()
   const [usage, setUsage] = useState<CloudflareStorageUsage | null>(null)
@@ -75,6 +96,23 @@ export default function CloudflareStoragePanel() {
           </>}
         </section>
       </div>
+      <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="font-semibold">{t('Other Cloudflare limits')}</h3>
+            <p className="mt-1 text-sm text-slate-600">{t('Free plan reference limits. Account plan and live usage are not available from this view.')}</p>
+          </div>
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">{t('Reference only')}</span>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {referenceLimits.map((item) => <article key={`${item.service}-${item.title}`} className="rounded-lg border border-slate-200 p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{item.service}</p>
+            <h4 className="mt-1 font-medium">{t(item.title)}</h4>
+            <p className="mt-2 text-sm text-slate-700">{t(item.limit)}</p>
+            <p className="mt-2 text-xs text-slate-500">{t('Live usage unavailable')}</p>
+          </article>)}
+        </div>
+      </section>
       <p className="text-xs text-slate-500">{t('Checked {date}. This is a storage estimate, not a Cloudflare invoice.', { date: displayDate(usage.checkedAt) })}</p>
     </>}
   </div>
