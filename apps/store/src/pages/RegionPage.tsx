@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { getRegion } from '../lib/api'
+import { defaultServiceDate } from '../lib/defaultServiceDate'
 import { LanguageToggle, useLanguage } from '../lib/i18n'
 
 type Region = Awaited<ReturnType<typeof getRegion>>
@@ -11,6 +12,7 @@ export default function RegionPage() {
   const query = new URLSearchParams(window.location.search)
   const [region, setRegion] = useState<Region | null>(null)
   const [selectedDate, setSelectedDate] = useState<string | null>(() => query.get('date'))
+  const [autoSelectDate, setAutoSelectDate] = useState(() => !query.has('date'))
   const [period, setPeriod] = useState<'lunch' | 'dinner'>(() => query.get('period') === 'dinner' ? 'dinner' : 'lunch')
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const effectiveDate = selectedDate ?? region?.today ?? ''
@@ -22,13 +24,27 @@ export default function RegionPage() {
     setStatus('loading')
     getRegion(slug, regionSlug, selectedDate ?? undefined).then((data) => {
       if (active) {
+        if (!selectedDate || selectedDate < data.today) {
+          if (selectedDate) setAutoSelectDate(true)
+          setSelectedDate(data.today)
+          return
+        }
+        if (autoSelectDate && selectedDate === data.today) {
+          const nextDate = defaultServiceDate(data.today, data.availableDates, data.stores.length > 0, new Date())
+          if (nextDate !== selectedDate) {
+            setAutoSelectDate(false)
+            setSelectedDate(nextDate)
+            setPeriod('lunch')
+            updateUrl(nextDate, 'lunch')
+            return
+          }
+        }
         setRegion(data)
-        if (!selectedDate || selectedDate < data.today) setSelectedDate(data.today)
         setStatus('ready')
       }
     }).catch(() => { if (active) setStatus('error') })
     return () => { active = false }
-  }, [slug, regionSlug, selectedDate])
+  }, [slug, regionSlug, selectedDate, autoSelectDate])
 
   useEffect(() => {
     if (status !== 'ready' || !region || storesForPeriod.length > 0) return
@@ -47,6 +63,7 @@ export default function RegionPage() {
   }
 
   function changeDate(date: string) {
+    setAutoSelectDate(false)
     setSelectedDate(date)
     setPeriod('lunch')
     updateUrl(date, 'lunch')
